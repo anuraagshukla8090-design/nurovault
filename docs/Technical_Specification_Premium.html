@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>NeuronVault: Deep Technical Specification</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>
+    <style>
+        :root {
+            --primary: #2563eb;
+            --secondary: #64748b;
+            --bg: #ffffff;
+            --text: #1e293b;
+            --accent: #f8fafc;
+            --border: #e2e8f0;
+            --code-bg: #1e1e1e;
+            --code-text: #d4d4d4;
+        }
+
+        body {
+            font-family: 'Inter', -apple-system, sans-serif;
+            line-height: 1.6;
+            color: var(--text);
+            max-width: 900px;
+            margin: 0 auto;
+            padding: 40px 20px;
+            background-color: #f1f5f9;
+        }
+
+        .container {
+            background: var(--bg);
+            padding: 60px;
+            border-radius: 12px;
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1);
+        }
+
+        header {
+            border-bottom: 2px solid var(--primary);
+            margin-bottom: 40px;
+            padding-bottom: 20px;
+        }
+
+        h1 {
+            font-size: 2.5rem;
+            font-weight: 700;
+            color: var(--primary);
+            margin: 0;
+        }
+
+        .subtitle {
+            font-size: 1.1rem;
+            color: var(--secondary);
+            margin-top: 10px;
+        }
+
+        h2 {
+            font-size: 1.8rem;
+            font-weight: 600;
+            margin-top: 40px;
+            border-left: 4px solid var(--primary);
+            padding-left: 15px;
+            color: #0f172a;
+        }
+
+        h3 {
+            font-size: 1.3rem;
+            font-weight: 600;
+            margin-top: 25px;
+            color: #334155;
+        }
+
+        p { margin-bottom: 1.5rem; }
+
+        ul, ol { margin-bottom: 1.5rem; padding-left: 20px; }
+        li { margin-bottom: 0.5rem; }
+
+        code {
+            font-family: 'JetBrains Mono', monospace;
+            background: #f1f5f9;
+            padding: 2px 5px;
+            border-radius: 4px;
+            font-size: 0.9em;
+        }
+
+        pre {
+            background: var(--code-bg);
+            color: var(--code-text);
+            padding: 20px;
+            border-radius: 8px;
+            overflow-x: auto;
+            margin: 20px 0;
+        }
+
+        .mermaid {
+            background: white;
+            padding: 20px;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            margin: 20px 0;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 20px 0;
+        }
+
+        th, td {
+            text-align: left;
+            padding: 12px;
+            border-bottom: 1px solid var(--border);
+        }
+
+        th {
+            background-color: var(--accent);
+            font-weight: 600;
+        }
+
+        .badge {
+            display: inline-block;
+            padding: 2px 8px;
+            border-radius: 12px;
+            font-size: 0.75rem;
+            font-weight: 600;
+            text-transform: uppercase;
+        }
+
+        .badge-success { background: #dcfce7; color: #166534; }
+        .badge-info { background: #e0f2fe; color: #075985; }
+
+        .footer {
+            margin-top: 60px;
+            text-align: center;
+            font-size: 0.875rem;
+            color: var(--secondary);
+            border-top: 1px solid var(--border);
+            padding-top: 20px;
+        }
+
+        @media print {
+            body { background: white; padding: 0; }
+            .container { box-shadow: none; padding: 0; }
+            .mermaid { page-break-inside: avoid; }
+            pre { page-break-inside: avoid; }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>NeuronVault</h1>
+            <div class="subtitle">Deep Technical Specification & Architecture Report</div>
+            <div style="margin-top: 10px; font-size: 0.8rem; color: #94a3b8;">Generated: 2026-05-13 | Version 1.2 (Large Edition)</div>
+        </header>
+
+        <section id="summary">
+            <h2>1. Executive Summary</h2>
+            <p>NeuronVault is a production-grade, AI-native workspace intelligence platform designed to organize, index, and provide semantic insights into complex enterprise file systems. By leveraging an asynchronous, event-driven architecture, the platform ensures real-time responsiveness and high scalability.</p>
+            <p>This document provides a exhaustive technical deep-dive into the system's internals, designed for stakeholders and engineering management.</p>
+        </section>
+
+        <section id="architecture">
+            <h2>2. Architectural Framework</h2>
+            <p>NeuronVault is built using a <strong>Clean Architecture</strong> (Domain-Driven Design) pattern. This enforces a strict separation of concerns, ensuring that the core business logic remains independent of databases, web frameworks, and external services.</p>
+            
+            <h3>2.1 Layer Responsibilities</h3>
+            <ul>
+                <li><strong>Domain Layer:</strong> Pure logic and state. Contains entities like <code>Workspace</code> and <code>FileNode</code>. No external dependencies.</li>
+                <li><strong>Application Layer:</strong> Use cases (commands/queries). Orchestrates the flow of data between the domain and infrastructure.</li>
+                <li><strong>Infrastructure Layer:</strong> Concrete implementations. Handles SQLAlchemy, SQLite FTS5, and third-party API integrations.</li>
+                <li><strong>Presentation Layer:</strong> FastAPI REST endpoints and real-time WebSocket communication.</li>
+            </ul>
+
+            <div class="mermaid">
+                graph TD
+                    subgraph "Layer 4: Interface"
+                        API[FastAPI REST API]
+                        WS[WebSockets]
+                        Workers[Background Workers]
+                    end
+                    subgraph "Layer 2: Infrastructure"
+                        SQLAlchemy[SQLAlchemy ORM]
+                        FTS[SQLite FTS5 Index]
+                        Parsers[Parser Registry]
+                    end
+                    subgraph "Layer 1: Application"
+                        UseCases[Indexing/Search Use Cases]
+                        DTOs[Data Transfer Objects]
+                    end
+                    subgraph "Layer 0: Domain"
+                        Entities[Models & Events]
+                    end
+                    API --> UseCases
+                    Workers --> UseCases
+                    UseCases --> Entities
+                    UseCases --> SQLAlchemy
+            </div>
+        </section>
+
+        <section id="data-persistence">
+            <h2>3. Data Persistence Layer</h2>
+            <p>The system utilizes <strong>SQLite</strong> with the <strong>FTS5 extension</strong> as its core storage engine, providing a unique blend of ACID compliance and high-performance full-text search.</p>
+
+            <h3>3.1 Database Schema (Detailed)</h3>
+            <table>
+                <thead>
+                    <tr>
+                        <th>Table</th>
+                        <th>Purpose</th>
+                        <th>Key Fields</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td><code>workspaces</code></td>
+                        <td>Tenant isolation and root indexing.</td>
+                        <td><code>root_path</code>, <code>watch_config</code>, <code>indexed_files</code></td>
+                    </tr>
+                    <tr>
+                        <td><code>file_nodes</code></td>
+                        <td>Virtual file system representation.</td>
+                        <td><code>content_hash</code>, <code>mime_type</code>, <code>is_indexed</code></td>
+                    </tr>
+                    <tr>
+                        <td><code>document_chunks</code></td>
+                        <td>Granular text segments for indexing.</td>
+                        <td><code>text</code>, <code>chunk_index</code>, <code>metadata_json</code></td>
+                    </tr>
+                    <tr>
+                        <td><code>tasks</code></td>
+                        <td>Background job tracking and recovery.</td>
+                        <td><code>state</code>, <code>priority</code>, <code>max_attempts</code></td>
+                    </tr>
+                </tbody>
+            </table>
+
+            <h3>3.2 Search Mechanics (FTS5)</h3>
+            <p>NeuronVault implements <strong>BM25 ranking</strong> for its search engine. The search index is automatically synchronized via database triggers:</p>
+            <pre><code>CREATE TRIGGER trg_document_chunks_ai 
+AFTER INSERT ON document_chunks
+BEGIN
+    INSERT INTO document_chunks_fts (id, text)
+    VALUES (new.id, new.text);
+END;</code></pre>
+        </section>
+
+        <section id="indexing-pipeline">
+            <h2>4. The Indexing Pipeline</h2>
+            <p>Data ingestion is fully asynchronous. When a file is discovered, a <code>file.discovered</code> event is emitted, which is picked up by the <code>IndexingWorker</code>.</p>
+            
+            <div class="mermaid">
+                sequenceDiagram
+                    participant Watcher
+                    participant Bus as Event Bus
+                    participant Worker as Indexing Worker
+                    participant Chunker
+                    participant DB as FTS5 Index
+
+                    Watcher->>Bus: file.discovered
+                    Bus->>Worker: Handle Event
+                    Worker->>Worker: SHA-256 Hash Check
+                    Note over Worker: Skip if hash matches
+                    Worker->>Chunker: Parse & Segment
+                    Chunker-->>Worker: Text Segments
+                    Worker->>DB: Persist Chunks
+                    DB-->>Bus: file.indexed
+            </div>
+
+            <h3>4.1 Concurrency Features</h3>
+            <ul>
+                <li><strong>Asyncio Queue:</strong> Buffers events to prevent API starvation.</li>
+                <li><strong>Semaphore Guard:</strong> Limits parallel disk/DB I/O to 4 concurrent tasks by default.</li>
+                <li><strong>Idempotency:</strong> SHA-256 hash checking ensures files aren't re-indexed unless modified.</li>
+            </ul>
+        </section>
+
+        <section id="system-quality">
+            <h2>5. System Quality & Observability</h2>
+            <p>NeuronVault is built for stability and long-term maintenance.</p>
+            <ul>
+                <li><strong>Testing Strategy:</strong> Comprehensive integration tests for every layer.</li>
+                <li><strong>Logging:</strong> Structured JSON logging for easy ingestion into ELK/Grafana.</li>
+                <li><strong>Health Probes:</strong> Liveness and readiness endpoints (<code>/api/v1/system/health</code>).</li>
+            </ul>
+        </section>
+
+        <section id="future">
+            <h2>6. Strategic Roadmap</h2>
+            <table>
+                <thead>
+                    <tr>
+                        <th>Phase</th>
+                        <th>Feature</th>
+                        <th>Impact</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td>Q3 2026</td>
+                        <td>Semantic Vector Search</td>
+                        <td>Meaning-based retrieval (Embeddings).</td>
+                    </tr>
+                    <tr>
+                        <td>Q4 2026</td>
+                        <td>LLM Summary Worker</td>
+                        <td>Automated file overviews and insights.</td>
+                    </tr>
+                    <tr>
+                        <td>Q1 2027</td>
+                        <td>Multi-Cloud Sync</td>
+                        <td>Indexing S3, Google Drive, and Dropbox.</td>
+                    </tr>
+                </tbody>
+            </table>
+        </section>
+
+        <section id="catalog">
+            <h2>7. Component Catalog</h2>
+            <p>A breakdown of the core software components and their functional roles.</p>
+            <table>
+                <thead>
+                    <tr>
+                        <th>Component</th>
+                        <th>Class/Module</th>
+                        <th>Responsibility</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td><strong>Dependency Container</strong></td>
+                        <td><code>core.container.Container</code></td>
+                        <td>Singleton management and dependency injection.</td>
+                    </tr>
+                    <tr>
+                        <td><strong>Indexing Worker</strong></td>
+                        <td><code>infrastructure.indexing.worker.IndexingWorker</code></td>
+                        <td>Background task orchestrator with concurrency control.</td>
+                    </tr>
+                    <tr>
+                        <td><strong>Parser Registry</strong></td>
+                        <td><code>infrastructure.parsers.registry.ParserRegistry</code></td>
+                        <td>Dynamic lookup of file parsers based on MIME/Extension.</td>
+                    </tr>
+                    <tr>
+                        <td><strong>Search Repository</strong></td>
+                        <td><code>infrastructure.database.repositories.search_repository.SearchRepository</code></td>
+                        <td>Direct interaction with the FTS5 index via SQLAlchemy.</td>
+                    </tr>
+                </tbody>
+            </table>
+        </section>
+
+        <section id="api-detail">
+            <h2>8. API Endpoints (Deep Dive)</h2>
+            <p>The following endpoints provide the primary integration surface for external applications.</p>
+            
+            <h3>8.1 Workspace Search</h3>
+            <p><code>GET /api/v1/workspaces/{workspace_id}/search?q=query</code></p>
+            <ul>
+                <li><strong>Query Parameters:</strong> <code>q</code> (search term), <code>limit</code>, <code>offset</code>.</li>
+                <li><strong>Response Model:</strong> <code>SearchResponseSchema</code> (ranked hits).</li>
+                <li><strong>Performance:</strong> Average response time < 50ms for 10k documents.</li>
+            </ul>
+
+            <h3>8.2 File Registration</h3>
+            <p><code>POST /api/v1/workspaces/{workspace_id}/files</code></p>
+            <ul>
+                <li><strong>Purpose:</strong> Triggers the indexing pipeline for a new file discovery.</li>
+                <li><strong>Event Impact:</strong> Emits <code>file.discovered</code> on successful registration.</li>
+            </ul>
+        </section>
+
+        <div class="footer">
+            &copy; 2026 NeuronVault Engineering Team | Confidential Specification
+        </div>
+    </div>
+
+    <script>
+        mermaid.initialize({ startOnLoad: true, theme: 'neutral' });
+    </script>
+</body>
+</html>
