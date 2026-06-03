@@ -37,6 +37,12 @@ from neuronvault.api.v1.search import router as search_router
 from neuronvault.api.v1.intelligence import router as intelligence_router
 from neuronvault.api.v1.rename_workflows import router as rename_workflows_router
 from neuronvault.api.v1.organization import router as organization_router
+from neuronvault.api.v1.chat import router as chat_router
+from neuronvault.api.v1.memory import router as memory_router
+from neuronvault.api.v1.agent import router as agent_router
+from neuronvault.api.v1.scheduler import router as scheduler_router
+from neuronvault.api.v1.settings import router as settings_router
+from neuronvault.api.v1.onboarding import router as onboarding_router
 from neuronvault.api.websocket.events_ws import events_websocket
 from neuronvault.api.websocket.manager import WebSocketConnectionManager
 from neuronvault.core.config import get_settings
@@ -94,6 +100,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     container.event_bus.subscribe("rename.*", _broadcast_to_ws)
     container.event_bus.subscribe("workspace.organization.*", _broadcast_to_ws)
     container.event_bus.subscribe("workspace.cognition.*", _broadcast_to_ws)
+    container.event_bus.subscribe("workspace.scheduler.*", _broadcast_to_ws)
 
     # Emit system started event
     from neuronvault.domain.events.system_events import SystemStarted
@@ -143,6 +150,16 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         port=settings.app_port,
         docs=f"http://{settings.app_host}:{settings.app_port}/docs",
     )
+
+    # ── Sidecar mode: echo PORT to stdout so Tauri knows where to connect ────
+    # desktop_server.py also does this, but doing it again here ensures the
+    # port is correct even if uvicorn rebinds to a different port.
+    import os as _os
+    if _os.environ.get("NEURONVAULT_DESKTOP") == "1":
+        _port = settings.app_port
+        import sys as _sys
+        _sys.stdout.write(f"PORT={_port}\n")
+        _sys.stdout.flush()
 
     # ── Hand control to FastAPI ───────────────────────────────────────────────
     yield
@@ -203,6 +220,19 @@ def create_app() -> FastAPI:
     app.include_router(intelligence_router, prefix=API_V1_PREFIX)
     app.include_router(rename_workflows_router, prefix=API_V1_PREFIX)
     app.include_router(organization_router, prefix=API_V1_PREFIX)
+    app.include_router(chat_router, prefix=API_V1_PREFIX)
+    app.include_router(memory_router, prefix=API_V1_PREFIX)
+    app.include_router(agent_router, prefix=API_V1_PREFIX)
+    app.include_router(scheduler_router, prefix=API_V1_PREFIX)
+    app.include_router(settings_router, prefix=API_V1_PREFIX)
+    app.include_router(onboarding_router, prefix=API_V1_PREFIX)
+
+
+    # ── WebSocket routes ──────────────────────────────────────────────────────
+    @app.websocket(WEBSOCKET_EVENTS_PATH)
+    async def ws_events(websocket: WebSocket) -> None:
+        manager: WebSocketConnectionManager = app.state.ws_manager
+        await events_websocket(websocket, manager)
 
     # ── Static frontend (production only) ─────────────────────────────────────
     # In development, Vite dev server on :5173 serves the UI.
@@ -215,13 +245,6 @@ def create_app() -> FastAPI:
             app.mount("/", _StaticFiles(directory=str(_ui_dist), html=True), name="ui")
     except Exception:
         pass  # Never block startup over missing frontend build
-
-
-    # ── WebSocket routes ──────────────────────────────────────────────────────
-    @app.websocket(WEBSOCKET_EVENTS_PATH)
-    async def ws_events(websocket: WebSocket) -> None:
-        manager: WebSocketConnectionManager = app.state.ws_manager
-        await events_websocket(websocket, manager)
 
     return app
 

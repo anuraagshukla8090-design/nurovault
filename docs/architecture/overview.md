@@ -1,6 +1,6 @@
 # NeuronVault — Architecture Overview
 
-> Last updated: 2026-05-16 | Phase 4a complete
+> Last updated: 2026-05-26 | Phase 10 complete
 
 ---
 
@@ -21,11 +21,13 @@ NeuronVault is built on three principles:
 │                   Interface Layer                         │
 │  FastAPI v0.115 · WebSocket · Pydantic v2 schemas        │
 │  /api/v1/* routes · /ws/events                           │
+│  Chat: POST /chat · GET /chat/history                    │
 ├──────────────────────────────────────────────────────────┤
 │                  Application Layer                        │
 │  Use Cases (thin orchestrators) · DTOs                   │
 │  WorkspaceSearchUseCase → RetrievalOrchestrator          │
 │  AnalyzeFileIntelligenceUseCase → IntelligenceOrchestrator│
+│  WorkspaceChatUseCase → ConversationalRetrievalEngine    │
 ├──────────────────────────────────────────────────────────┤
 │                    Domain Layer                           │
 │  Models · Value Objects · Events · Interfaces            │
@@ -37,6 +39,8 @@ NeuronVault is built on three principles:
 │  Retrieval Providers · RRF Scorer · QueryAnalyzer        │
 │  Intelligence: ContextAssembler · NamingAnalyzer         │
 │                RenameSuggestionEngine · Orchestrator     │
+│  Chat: IntentParser · ConversationalRetrievalEngine      │
+│         ChatSessionStore (SQLite write-through)          │
 │  IndexingWorker · SemanticWorker · EventBus              │
 └──────────────────────────────────────────────────────────┘
 ```
@@ -253,7 +257,44 @@ The `EventBus` is a singleton held by the `Container`. Handlers register via `bu
 
 ---
 
-## 9. Dependency Rules
+## 9. Data Flow — Chat Request
+
+```
+1. POST /api/v1/workspaces/{id}/chat
+   Body: {"message": "find auth related files", "session_id": "<opt>"}
+2. FastAPI route → WorkspaceChatUseCase.execute()
+3. ChatSessionStore.get_or_create_session(session_id, workspace_id)
+4. IntentParser.parse("find auth related files")
+   → ParsedIntent(intent_type=SEARCH, query="auth related files", confidence=0.80)
+5. ConversationalRetrievalEngine.process(intent, workspace_id)
+   └─ SEARCH path:
+      a. Build RetrievalQuery(text="auth related files", mode=AUTO, workspace_id=...)
+      b. RetrievalOrchestrator.retrieve(query)
+      c. Map RankedHit list → list[ChatFileResult]
+      d. Build response message: "Found N files matching ..."
+6. Persist turn to ChatSessionStore (SQLite write-through + LRU cache)
+7. Build ChatResponse:
+   {session_id, turn_id, message, result_type="search_results",
+    files=[...], action_preview=null, intent={...}, retrieval_diagnostics={...}}
+8. JSON response
+
+--- Action preview path (e.g. "show duplicates") ---
+
+5b. DUPLICATES path:
+    a. Call organization duplicate detection pipeline
+    b. Map results → ChatActionPreview
+    c. Build WorkflowHint{api="organization", action="analyze", ...}
+    d. Engine does NOT modify any file
+7b. ChatResponse{result_type="action_preview", action_preview={...}, files=[]}
+8b. Frontend shows ActionPreviewCard
+    → [Confirm] → frontend calls POST /workspaces/{id}/organization/analyze
+    → [Dismiss] → no side effects
+```
+
+---
+
+## 10. Dependency Rules
+
 
 | From \ To | Domain | Application | Infrastructure | Interface |
 |---|---|---|---|---|
@@ -267,7 +308,7 @@ Interface (routes) import only Application Use Cases and Pydantic schemas.
 
 ---
 
-## 10. Container Wiring
+## 11. Container Wiring
 
 ```python
 # Application-scoped singletons (created once at startup)
@@ -277,6 +318,7 @@ container.semantic_worker
 container.embedding_provider    # mock | sentence_transformers
 container.vector_store          # memory | chromadb
 container.chunker
+container.chat_session_store    # ChatSessionStore (SQLite write-through + LRU)
 
 # Request-scoped (per HTTP request, bound to a DB session)
 container.workspace_search_use_case(session)
@@ -288,7 +330,7 @@ container.workspace_search_use_case(session)
   → RetrievalOrchestrator(kw, sem, hybrid, embedding_model_name)
   → WorkspaceSearchUseCase(orchestrator)
 
-container.analyze_file_intelligence_use_case(session)   # ← new
+container.analyze_file_intelligence_use_case(session)
   → FileNodeRepository(session)
   → SearchRepository(session)
   → WorkspaceRepository(session)
@@ -298,8 +340,19 @@ container.analyze_file_intelligence_use_case(session)   # ← new
   → IntelligenceOrchestrator(assembler, engine, analyzer, file_repo)
   → AnalyzeFileIntelligenceUseCase(orchestrator, workspace_repo)
 
-container.get_workspace_conventions_use_case(session)   # ← new
-  → same stack, → GetWorkspaceConventionsUseCase(orchestrator, workspace_repo)
+container.chat_use_case(session)         # ← Phase 10
+  → RetrievalOrchestrator(...)           # full retrieval stack
+  → AnalysisPipeline(...)               # organization pipeline
+  → IntelligenceOrchestrator(...)
+  → NamingAnalyzer()
+  → WorkspaceRepository(session)
+  → FileRepository(session)
+  → ConversationalRetrievalEngine(orchestrator, pipeline, intelligence, naming, ws_repo, file_repo)
+  → WorkspaceChatUseCase(engine, chat_session_store)
+
+container.get_chat_history_use_case(session)  # ← Phase 10
+  → GetChatHistoryUseCase(chat_session_store)
 ```
 
 Provider selection is the **only** place in the codebase where concrete implementations are referenced — everything else uses interfaces.
+

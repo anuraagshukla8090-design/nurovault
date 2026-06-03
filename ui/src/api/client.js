@@ -41,7 +41,17 @@ async function request(path, options = {}) {
   if (!res.ok) {
     let detail = null
     try { detail = await res.json() } catch {}
-    const msg = detail?.detail ?? detail?.message ?? `HTTP ${res.status}`
+    // Extract message from standard FastAPI validation, custom NeuronVaultError, or fallback
+    let msg = `HTTP ${res.status}`
+    if (detail?.error?.message) {
+      msg = detail.error.message
+    } else if (typeof detail?.detail === 'string') {
+      msg = detail.detail
+    } else if (Array.isArray(detail?.detail) && detail.detail.length > 0) {
+      msg = detail.detail[0].msg
+    } else if (detail?.message) {
+      msg = detail.message
+    }
     throw new ApiError(res.status, msg, detail)
   }
 

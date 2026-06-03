@@ -4,13 +4,15 @@
  * Connects to /ws/events and emits typed events into a callback.
  * Auto-reconnects with exponential backoff on disconnect.
  *
+ * Works in both browser (Vite proxy) and Tauri desktop (direct sidecar port).
+ *
  * Usage:
  *   const { connected, lastEvent } = useWebSocket(onEvent)
  */
 
 import { useEffect, useRef, useCallback, useState } from 'react'
+import { getWsUrl } from '../lib/tauri.js'
 
-const WS_URL = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/events`
 const MAX_BACKOFF_MS = 30_000
 const INITIAL_BACKOFF_MS = 1_000
 
@@ -27,7 +29,7 @@ export function useWebSocket(onEvent) {
   const connect = useCallback(() => {
     if (unmountedRef.current) return
     try {
-      const ws = new WebSocket(WS_URL)
+      const ws = new WebSocket(getWsUrl())
       wsRef.current = ws
 
       ws.onopen = () => {
@@ -60,12 +62,24 @@ export function useWebSocket(onEvent) {
 
   useEffect(() => {
     unmountedRef.current = false
-    connect()
+    // Delay connection by 100ms to bypass React.StrictMode instant unmount
+    // which calls .close() while CONNECTING and crashes the Vite proxy.
+    const timer = setTimeout(() => {
+      connect()
+    }, 100)
+    
     return () => {
       unmountedRef.current = true
-      wsRef.current?.close()
+      clearTimeout(timer)
+      if (wsRef.current && wsRef.current.readyState === WebSocket.CONNECTING) {
+        // Just let it connect and then close it when open to avoid proxy crash
+        wsRef.current.onopen = () => wsRef.current.close()
+      } else if (wsRef.current) {
+        wsRef.current.close()
+      }
     }
   }, [connect])
 
   return { connected, lastEvent }
 }
+

@@ -66,7 +66,7 @@ from neuronvault.domain.interfaces.search import (
     IVectorStore,
     ISearchRepository,
 )
-from neuronvault.infrastructure.indexing.chunkers import RuleBasedChunker
+from neuronvault.infrastructure.indexing.chunkers import FormatAwareChunker
 from neuronvault.infrastructure.database.repositories.search_repository import SearchRepository
 from neuronvault.infrastructure.indexing.semantic_worker import SemanticWorker
 from neuronvault.application.use_cases.search_use_cases import WorkspaceSearchUseCase
@@ -132,10 +132,31 @@ class Container:
         self._embedding_model_name: str | None = None
         # Rename workflow — application-scoped singleton store
         self._rename_session_store: InMemoryRenameSessionStore | None = None
+        # Chat session store — application-scoped singleton
+        self._chat_session_store = None  # ChatSessionStore | None
         # LLM refinement provider — built once per container lifetime
         self._llm_provider = None  # ILLMRefinementProvider | NullLLMProvider
         # Background cognition scheduler — debounced analysis on file changes
         self._cognition_scheduler = None  # CognitionScheduler | None
+        # Phase 12: Workspace Memory + Project Cognition
+        self._memory_store = None           # WorkspaceMemoryStore | None
+        self._cognition_engine = None       # ProjectCognitionEngine | None
+        self._timeline_recorder = None      # TimelineRecorder | None
+        self._relationship_graph = None     # RelationshipGraph | None
+        self._memory_context = None         # MemoryAugmentedContextAssembler | None
+        # Phase 13: Semi-Autonomous Workspace Agent Layer
+        self._tool_registry = None          # ToolRegistry | None
+        self._goal_parser = None            # GoalParser | None
+        self._agent_planner = None          # AgentPlanner | None
+        self._agent_session_store = None    # AgentSessionStore | None
+        self._safety_guard = None           # AgentSafetyGuard | None
+        self._agent_executor = None         # AgentExecutor | None
+        self._workspace_agent = None        # WorkspaceAgent | None
+        # Phase 15: Long-Running Agent Runtime
+        self._agent_job_store = None        # AgentJobStore | None
+        self._monitoring_engine = None      # MonitoringEngine | None
+        self._proactive_engine = None       # ProactiveEngine | None
+        self._agent_scheduler = None        # AgentScheduler | None
         self._initialised = False
 
     # ── Properties (raise if accessed before init) ────────────────────────────
@@ -209,6 +230,44 @@ class Container:
     def cognition_scheduler(self):
         """Return the CognitionScheduler singleton, or None if not yet initialised."""
         return self._cognition_scheduler
+
+    @property
+    def memory_store(self):
+        """WorkspaceMemoryStore singleton, or None if not yet initialised."""
+        return self._memory_store
+
+    @property
+    def timeline_recorder(self):
+        """TimelineRecorder singleton, or None if not yet initialised."""
+        return self._timeline_recorder
+
+    @property
+    def relationship_graph(self):
+        """RelationshipGraph singleton, or None if not yet initialised."""
+        return self._relationship_graph
+
+    @property
+    def memory_context_assembler(self):
+        """MemoryAugmentedContextAssembler singleton, or None."""
+        return self._memory_context
+
+    def tool_registry(self):
+        """ToolRegistry singleton (Phase 13)."""
+        return self._tool_registry
+
+    def workspace_agent(self):
+        """WorkspaceAgent singleton (Phase 13)."""
+        return self._workspace_agent
+
+    def retrieval_orchestrator(self):
+        """Return a retrieval orchestrator — lightweight stub for agent tool use."""
+        # Returns None here; tools will guard for None and degrade gracefully.
+        # The full RetrievalOrchestrator is per-request (workspace_search_use_case).
+        return None
+
+    def file_node_repo(self):
+        """Returns None (file_repo is per-request). Tools guard for None."""
+        return None
 
     def search_repository(self, session: AsyncSession) -> ISearchRepository:
         """Create a new SearchRepository bound to the given session."""
@@ -578,8 +637,77 @@ class Container:
         )
 
 
+    # ── Chat use case factories ────────────────────────────────────────────────
 
+    def _chat_session_store_singleton(self):
+        """Return the application-scoped chat session store."""
+        if self._chat_session_store is None:
+            raise RuntimeError("Container not initialised.")
+        return self._chat_session_store
 
+    def chat_use_case(self, session: AsyncSession):
+        """Create a WorkspaceChatUseCase for a single request."""
+        from neuronvault.application.use_cases.chat_use_cases import WorkspaceChatUseCase
+        from neuronvault.infrastructure.intelligence.conversational_engine import ConversationalRetrievalEngine
+        from neuronvault.infrastructure.database.repositories.file_node import FileNodeRepository
+        from neuronvault.infrastructure.database.repositories.workspace import WorkspaceRepository
+        from neuronvault.infrastructure.retrieval.providers.keyword import KeywordRetrievalProvider
+        from neuronvault.infrastructure.retrieval.providers.semantic import SemanticRetrievalProvider
+        from neuronvault.infrastructure.retrieval.providers.hybrid import HybridRetrievalProvider
+        from neuronvault.infrastructure.retrieval.ranking.pipeline import RetrievalPipeline
+        from neuronvault.infrastructure.retrieval.orchestrator import RetrievalOrchestrator
+
+        file_repo = FileNodeRepository(session)
+        workspace_repo = WorkspaceRepository(session)
+        search_repo = SearchRepository(session)
+        naming_analyzer = NamingConventionAnalyzer()
+
+        kw_provider = KeywordRetrievalProvider(search_repo=search_repo)
+        sem_provider = SemanticRetrievalProvider(
+            embedding_provider=self._embedding_provider,
+            vector_store=self._vector_store,
+            file_repo=file_repo,
+        )
+        pipeline = RetrievalPipeline.default(k=60)
+        hybrid_provider = HybridRetrievalProvider(
+            keyword_provider=kw_provider,
+            semantic_provider=sem_provider,
+            pipeline=pipeline,
+            rrf_k=60,
+            adaptive_weights=True,
+        )
+        retrieval_orchestrator = RetrievalOrchestrator(
+            keyword_provider=kw_provider,
+            semantic_provider=sem_provider,
+            hybrid_provider=hybrid_provider,
+            embedding_model_name=self._embedding_model_name,
+            rrf_k=60,
+        )
+        analysis_pipeline = self._build_workspace_analysis_pipeline(session)
+        intelligence_orchestrator = self._build_intelligence_orchestrator(session)
+
+        engine = ConversationalRetrievalEngine(
+            retrieval_orchestrator=retrieval_orchestrator,
+            analysis_pipeline=analysis_pipeline,
+            intelligence_orchestrator=intelligence_orchestrator,
+            naming_analyzer=naming_analyzer,
+            workspace_repo=workspace_repo,
+            file_repo=file_repo,
+            llm=self._build_llm_provider(),
+        )
+        return WorkspaceChatUseCase(
+            engine=engine,
+            session_store=self._chat_session_store_singleton(),
+            db_session=session,
+        )
+
+    def get_chat_history_use_case(self, session: AsyncSession):
+        """Create a GetChatHistoryUseCase for a single request."""
+        from neuronvault.application.use_cases.chat_use_cases import GetChatHistoryUseCase
+        return GetChatHistoryUseCase(
+            session_store=self._chat_session_store_singleton(),
+            db_session=session,
+        )
 
     async def init(self) -> None:
         """Initialise all services in dependency order."""
@@ -645,8 +773,8 @@ class Container:
         )
 
         # 11. Chunker
-        self._chunker = RuleBasedChunker(chunk_size=1000, chunk_overlap=200)
-        logger.info("container.chunker_ready")
+        self._chunker = FormatAwareChunker(chunk_size=1000, chunk_overlap=200)
+        logger.info("container.chunker_ready", type="format_aware")
 
         # 12. Semantic worker
         self._semantic_worker = SemanticWorker(
@@ -660,11 +788,21 @@ class Container:
         self._rename_session_store = InMemoryRenameSessionStore()
         logger.info("container.rename_session_store_ready")
 
-        # 14. Register system event handlers
+        # 14. Chat session store (in-memory + write-through SQLite)
+        from neuronvault.infrastructure.intelligence.chat_session_store import ChatSessionStore
+        self._chat_session_store = ChatSessionStore()
+        await self._ensure_chat_sessions_table()
+        logger.info("container.chat_session_store_ready")
+
+        # 15. Register system event handlers
         self._register_system_handlers()
 
-        # 15. Cognition scheduler — debounced background intelligence refresh
+        # 16. Cognition scheduler — debounced background intelligence refresh
         await self._init_cognition_scheduler()
+
+        # 17. Agent scheduler — long-running agent runtime (Phase 15)
+        await self._agent_scheduler.start()
+        logger.info("container.agent_scheduler_started")
 
         self._initialised = True
         logger.info(
@@ -673,11 +811,51 @@ class Container:
             pid=os.getpid(),
         )
 
+    async def _ensure_chat_sessions_table(self) -> None:
+        """Create the chat_sessions table if it doesn't exist.
+
+        Uses a short-lived session independent from request sessions.
+        This approach avoids requiring an Alembic migration for the chat layer.
+        """
+        from neuronvault.infrastructure.database.engine import get_engine
+        from sqlalchemy import text
+        try:
+            engine = get_engine()
+            async with engine.begin() as conn:
+                await conn.execute(text("""
+                    CREATE TABLE IF NOT EXISTS chat_sessions (
+                        id          TEXT PRIMARY KEY,
+                        session_id  TEXT NOT NULL,
+                        workspace_id TEXT NOT NULL,
+                        user_message TEXT NOT NULL,
+                        assistant_message TEXT NOT NULL,
+                        result_type TEXT NOT NULL DEFAULT 'info',
+                        file_count  INTEGER NOT NULL DEFAULT 0,
+                        has_action_preview INTEGER NOT NULL DEFAULT 0,
+                        created_at  TEXT NOT NULL
+                    )
+                """))
+                await conn.execute(text(
+                    "CREATE INDEX IF NOT EXISTS ix_chat_sessions_session_id "
+                    "ON chat_sessions (session_id)"
+                ))
+                await conn.execute(text(
+                    "CREATE INDEX IF NOT EXISTS ix_chat_sessions_workspace_id "
+                    "ON chat_sessions (workspace_id)"
+                ))
+            logger.info("container.chat_sessions_table_ready")
+        except Exception as exc:
+            logger.warning("container.chat_sessions_table_failed", error=str(exc))
+
     async def shutdown(self) -> None:
         """Graceful shutdown in reverse-dependency order."""
         logger.info("container.shutting_down")
 
-        # Stop cognition scheduler first (cancel pending debounce timers)
+        # Stop agent scheduler (Phase 15) — first, so no new jobs fire during shutdown
+        if self._agent_scheduler is not None:
+            await self._agent_scheduler.stop()
+
+        # Stop cognition scheduler (cancel pending debounce timers)
         if self._cognition_scheduler is not None:
             await self._cognition_scheduler.shutdown()
 
@@ -717,12 +895,15 @@ class Container:
         self._event_bus.subscribe("task.state_changed", log_task_state_changed)
 
     async def _init_cognition_scheduler(self) -> None:
-        """Initialise and wire the CognitionScheduler singleton."""
+        """Initialise and wire the CognitionScheduler and Phase 12 memory subsystem."""
         from neuronvault.infrastructure.intelligence.cognition_scheduler import CognitionScheduler
         from neuronvault.infrastructure.intelligence.background_analysis_runner import (
             BackgroundAnalysisRunner,
         )
         from neuronvault.infrastructure.database.engine import get_session
+
+        # Phase 12: Initialise memory subsystem first so runner can receive it
+        await self._init_memory_subsystem()
 
         runner = BackgroundAnalysisRunner(
             pipeline_factory=self._build_workspace_analysis_pipeline,
@@ -730,6 +911,12 @@ class Container:
             db_session_factory=get_session,
             cooldown_s=60.0,
             min_files=1,
+            # Phase 12 memory hooks
+            cognition_engine=self._cognition_engine,
+            memory_store=self._memory_store,
+            relationship_graph=self._relationship_graph,
+            timeline_recorder=self._timeline_recorder,
+            file_repo=None,  # direct SQL used in runner for performance
         )
         self._cognition_scheduler = CognitionScheduler(
             event_bus=self._event_bus,
@@ -738,6 +925,149 @@ class Container:
         )
         self._cognition_scheduler.wire()
         logger.info("container.cognition_scheduler_ready")
+
+        # Phase 13: Initialise agent subsystem after memory is ready
+        self._init_agent_subsystem()
+
+    async def _init_memory_subsystem(self) -> None:
+        """Initialise Phase 12: WorkspaceMemoryStore, ProjectCognitionEngine,
+        TimelineRecorder, RelationshipGraph, and MemoryAugmentedContextAssembler.
+        """
+        from neuronvault.infrastructure.intelligence.workspace_memory_store import (
+            WorkspaceMemoryStore,
+        )
+        from neuronvault.infrastructure.intelligence.project_cognition_engine import (
+            ProjectCognitionEngine,
+        )
+        from neuronvault.infrastructure.intelligence.timeline_recorder import (
+            TimelineRecorder,
+        )
+        from neuronvault.infrastructure.intelligence.relationship_graph import (
+            RelationshipGraph,
+        )
+        from neuronvault.infrastructure.intelligence.memory_augmented_context import (
+            MemoryAugmentedContextAssembler,
+        )
+
+        self._memory_store = WorkspaceMemoryStore()
+        self._cognition_engine = ProjectCognitionEngine()
+        self._timeline_recorder = TimelineRecorder(event_bus=self._event_bus)
+        self._relationship_graph = RelationshipGraph()
+        self._memory_context = MemoryAugmentedContextAssembler(
+            memory_store=self._memory_store,
+            relationship_graph=self._relationship_graph,
+        )
+        logger.info("container.memory_subsystem_ready")
+
+    def _init_agent_subsystem(self) -> None:
+        """Initialise Phase 13: Semi-Autonomous Workspace Agent Layer.
+
+        Wires all agent singletons. Called synchronously from
+        _init_cognition_scheduler after memory subsystem is ready.
+        """
+        from neuronvault.ai.tools.registry import ToolRegistry
+        from neuronvault.ai.planning.goal_parser import GoalParser
+        from neuronvault.ai.planning.agent_planner import AgentPlanner
+        from neuronvault.ai.runtime.agent_session_store import AgentSessionStore
+        from neuronvault.ai.safety.guard import AgentSafetyGuard
+        from neuronvault.ai.runtime.agent_executor import AgentExecutor
+        from neuronvault.ai.agents.workspace_agent import WorkspaceAgent
+
+        # Tool registry: register all default tools
+        self._tool_registry = ToolRegistry()
+        self._tool_registry.register_defaults()
+
+        # Deterministic planners (no LLM needed)
+        self._goal_parser = GoalParser()
+        self._agent_planner = AgentPlanner(llm=self._llm_provider)
+
+        # Persistence
+        self._agent_session_store = AgentSessionStore()
+
+        # Safety guard wraps the tool registry
+        self._safety_guard = AgentSafetyGuard(tool_registry=self._tool_registry)
+
+        # Executor coordinates tool calls
+        self._agent_executor = AgentExecutor(
+            tool_registry=self._tool_registry,
+            safety_guard=self._safety_guard,
+            session_store=self._agent_session_store,
+            event_bus=self._event_bus,
+        )
+
+        # Top-level agent facade
+        self._workspace_agent = WorkspaceAgent(
+            goal_parser=self._goal_parser,
+            planner=self._agent_planner,
+            session_store=self._agent_session_store,
+            executor=self._agent_executor,
+            safety_guard=self._safety_guard,
+            memory_store=self._memory_store,
+        )
+        logger.info("container.agent_subsystem_ready")
+
+        # Phase 15: Initialise scheduler subsystem after agent is ready
+        self._init_scheduler_subsystem()
+
+
+    def _init_scheduler_subsystem(self) -> None:
+        """Initialise Phase 15: Long-Running Agent Runtime.
+
+        Creates AgentJobStore, MonitoringEngine, ProactiveEngine, and
+        AgentScheduler. The scheduler is started in container.init() after
+        _init_cognition_scheduler completes.
+
+        AgentScheduler.start() must be awaited separately (called from init).
+        """
+        from neuronvault.infrastructure.scheduler.job_store import AgentJobStore
+        from neuronvault.infrastructure.scheduler.monitoring_engine import MonitoringEngine
+        from neuronvault.infrastructure.scheduler.proactive_engine import ProactiveEngine
+        from neuronvault.infrastructure.scheduler.agent_scheduler import AgentScheduler
+
+        # Extract the raw filesystem path from the SQLite connection URL.
+        # URL format: sqlite+aiosqlite:///./data/neuronvault.db
+        #          or sqlite+aiosqlite:///C:/absolute/path/to/test.db
+        db_url = self._settings.database.url
+        # Strip the driver prefix (e.g. "sqlite+aiosqlite:///")
+        if ":///" in db_url:
+            raw_path = db_url.split("///", 1)[1]
+        else:
+            raw_path = db_url
+        from pathlib import Path
+        db_path = str(Path(raw_path).resolve())
+
+        self._agent_job_store = AgentJobStore(db_path=db_path)
+        self._monitoring_engine = MonitoringEngine(
+            job_store=self._agent_job_store,
+            event_bus=self._event_bus,
+            db_path=db_path,
+        )
+        self._proactive_engine = ProactiveEngine(
+            job_store=self._agent_job_store,
+            event_bus=self._event_bus,
+            db_path=db_path,
+        )
+        self._agent_scheduler = AgentScheduler(
+            job_store=self._agent_job_store,
+            workspace_agent=self._workspace_agent,
+            event_bus=self._event_bus,
+            monitoring_engine=self._monitoring_engine,
+            proactive_engine=self._proactive_engine,
+            db_path=db_path,
+        )
+        logger.info("container.scheduler_subsystem_ready")
+
+    @property
+    def agent_job_store(self) -> "AgentJobStore":  # type: ignore[name-defined]
+        if self._agent_job_store is None:
+            raise RuntimeError("Container not initialised.")
+        return self._agent_job_store
+
+    @property
+    def agent_scheduler(self) -> "AgentScheduler":  # type: ignore[name-defined]
+        if self._agent_scheduler is None:
+            raise RuntimeError("Container not initialised.")
+        return self._agent_scheduler
 
 
 # ── Provider factories (pure functions — no class state) ──────────────────────

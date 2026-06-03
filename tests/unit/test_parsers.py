@@ -265,25 +265,51 @@ class TestParserRegistry:
         p = reg.get_parser(Path("app.js"))
         assert p.name == "code"
 
-    def test_binary_raises_parser_not_found(self):
+    def test_binary_raises_parser_not_found_for_audio(self):
+        """Audio formats remain in binary skip list."""
         from neuronvault.core.exceptions import ParserNotFoundError
         reg = self._default()
         with pytest.raises(ParserNotFoundError):
-            reg.get_parser(Path("image.png"))
+            reg.get_parser(Path("audio.mp3"))
 
-    def test_pdf_raises_parser_not_found(self):
+    def test_binary_raises_parser_not_found_for_video(self):
+        """Video formats remain in binary skip list."""
         from neuronvault.core.exceptions import ParserNotFoundError
         reg = self._default()
         with pytest.raises(ParserNotFoundError):
-            reg.get_parser(Path("doc.pdf"))
+            reg.get_parser(Path("clip.mp4"))
+
+    def test_binary_raises_parser_not_found_for_exe(self):
+        """Native binaries remain in binary skip list."""
+        from neuronvault.core.exceptions import ParserNotFoundError
+        reg = self._default()
+        with pytest.raises(ParserNotFoundError):
+            reg.get_parser(Path("app.exe"))
 
     def test_can_parse_py(self):
         assert self._default().can_parse(Path("main.py"))
 
-    def test_cannot_parse_png(self):
-        assert not self._default().can_parse(Path("icon.png"))
+    def test_can_parse_png(self):
+        """PNG is now parseable via ImageParser (metadata + optional OCR)."""
+        assert self._default().can_parse(Path("image.png"))
 
-    def test_fallback_for_unknown_text_extension(self):
+    def test_can_parse_svg(self):
+        """SVG is now parseable via ImageParser as structured text."""
+        assert self._default().can_parse(Path("icon.svg"))
+
+    def test_cannot_parse_mp3(self):
+        """Audio remains in binary skip list."""
+        assert not self._default().can_parse(Path("music.mp3"))
+
+    def test_cannot_parse_exe(self):
+        """Native binaries remain in binary skip list."""
+        assert not self._default().can_parse(Path("app.exe"))
+
+    def test_json_routes_to_structured_parser(self):
+        """JSON is now handled by StructuredDataParser (higher priority than PlainText)."""
+        reg = self._default()
+        p = reg.get_parser(Path("config.json"))
+        assert p.name == "structured_data"
         reg = self._default()
         # .properties files are not explicitly registered
         p = reg.get_parser(Path("config.properties"))

@@ -6,11 +6,16 @@
 
 import { NavLink, useParams } from 'react-router-dom'
 import { useWebSocket } from '../../hooks/useWebSocket.js'
+import { useHealthCheck } from '../../hooks/useHealthCheck.js'
 import { useState, useCallback } from 'react'
+import { BackendOffline } from '../error/BackendOffline.jsx'
 
 const NAV_ITEMS = [
   { to: '',          icon: '⬡',  label: 'Workspaces' },
   { to: 'dashboard', icon: '◈',  label: 'Dashboard' },
+  { to: 'chat',      icon: '💬', label: 'Chat' },
+  { to: 'agent',     icon: '⚡', label: 'Agent' },
+  { to: 'scheduler', icon: '🕐', label: 'Scheduler' },
   { to: 'groups',    icon: '◎',  label: 'Groups' },
   { to: 'rename',    icon: '✏',  label: 'Rename' },
   { to: 'recommendations', icon: '💡', label: 'Recommendations' },
@@ -104,6 +109,27 @@ export function AppShell({ children }) {
           })}
         </nav>
 
+        {/* Settings — pinned at sidebar bottom */}
+        <NavLink
+          to="/settings"
+          style={({ isActive }) => ({
+            display: 'flex', alignItems: 'center', gap: 'var(--space-3)',
+            padding: 'var(--space-2) var(--space-3)',
+            borderRadius: 'var(--radius-md)',
+            marginBottom: 'var(--space-1)',
+            textDecoration: 'none',
+            transition: 'background var(--transition-fast)',
+            background: isActive ? 'var(--color-accent-glow)' : 'transparent',
+            color: isActive ? 'var(--color-accent)' : 'var(--color-text-secondary)',
+            fontSize: 'var(--text-sm)',
+            fontWeight: 'var(--weight-medium)',
+            margin: '0 var(--space-3)',
+          })}
+        >
+          <span style={{ fontSize: '1rem', lineHeight: 1 }}>⚙️</span>
+          Settings
+        </NavLink>
+
         {/* WS connection status at bottom of sidebar */}
         <div style={{
           padding: 'var(--space-3) var(--space-5)',
@@ -133,7 +159,34 @@ export function AppShell({ children }) {
         {children}
       </main>
 
-      {/* ── Status bar ────────────────────────────────────── */}
+      {/* ── Status bar with health dot ──────────────────────── */}
+      <HealthStatusBar workspaceId={workspaceId} />
+    </div>
+  )
+}
+
+// ── Health-aware status bar ───────────────────────────────────────────────────
+
+function HealthStatusBar({ workspaceId }) {
+  const { healthy, degraded, offline, status, lastCheck, refetch } = useHealthCheck()
+
+  const dotColor = offline  ? 'var(--color-critical)'
+    : degraded ? 'var(--color-warning, #d97706)'
+    :            'var(--color-success)'
+
+  const label = offline  ? 'Backend offline'
+    : degraded ? 'Degraded'
+    :            'Backend healthy'
+
+  return (
+    <>
+      {offline && (
+        <BackendOffline
+          lastCheck={lastCheck}
+          onRetry={refetch}
+          retrying={false}
+        />
+      )}
       <div style={{
         gridColumn: '1 / -1',
         gridRow: '2 / 3',
@@ -145,9 +198,17 @@ export function AppShell({ children }) {
         fontSize: 'var(--text-xs)',
         color: 'var(--color-text-muted)',
       }}>
-        <span>NeuronVault v0.1.0</span>
+        {/* Health dot */}
+        <span title={label} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          <span style={{
+            display: 'inline-block', width: 6, height: 6, borderRadius: '50%',
+            background: dotColor,
+            animation: healthy ? 'pulse 3s ease infinite' : 'none',
+          }} />
+          {label}
+        </span>
         <span>•</span>
-        <span>API: localhost:8000</span>
+        <span>NeuronVault v0.1.0</span>
         {workspaceId && (
           <>
             <span>•</span>
@@ -155,7 +216,7 @@ export function AppShell({ children }) {
           </>
         )}
       </div>
-    </div>
+    </>
   )
 }
 

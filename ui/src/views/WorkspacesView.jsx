@@ -7,6 +7,7 @@ import { useNavigate } from 'react-router-dom'
 import { useWorkspaces, useCreateWorkspace } from '../hooks/useWorkspace.js'
 import { EmptyState, Spinner, InlineAlert } from '../components/ui.jsx'
 import { PageContainer } from '../components/layout/AppShell.jsx'
+import { pickFolder, isTauri } from '../lib/tauri.js'
 
 export default function WorkspacesView() {
   const { data, isLoading, error } = useWorkspaces()
@@ -16,20 +17,36 @@ export default function WorkspacesView() {
   const [showForm, setShowForm] = useState(false)
   const [form, setForm] = useState({ name: '', root_path: '', description: '' })
   const [formError, setFormError] = useState(null)
+  const [pickingFolder, setPickingFolder] = useState(false)
+
+  async function handleBrowse() {
+    setPickingFolder(true)
+    try {
+      const path = await pickFolder()
+      if (path) setForm(f => ({ ...f, root_path: path }))
+    } finally {
+      setPickingFolder(false)
+    }
+  }
 
   async function handleCreate(e) {
     e.preventDefault()
     setFormError(null)
     try {
-      await createMutation.mutateAsync(form)
+      const newWorkspace = await createMutation.mutateAsync(form)
       setShowForm(false)
       setForm({ name: '', root_path: '', description: '' })
+      
+      // Instantly navigate to the newly created workspace
+      if (newWorkspace && newWorkspace.id) {
+        navigate(`/workspace/${newWorkspace.id}/dashboard`)
+      }
     } catch (err) {
       setFormError(err.message ?? 'Failed to create workspace')
     }
   }
 
-  const workspaces = data?.workspaces ?? []
+  const workspaces = data?.items ?? []
 
   return (
     <PageContainer>
@@ -63,13 +80,28 @@ export default function WorkspacesView() {
             </div>
             <div>
               <label htmlFor="ws-path">Root Path</label>
-              <input
-                id="ws-path"
-                required
-                placeholder="C:\Users\me\projects\myproject"
-                value={form.root_path}
-                onChange={e => setForm(f => ({ ...f, root_path: e.target.value }))}
-              />
+              <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'flex-start' }}>
+                <input
+                  id="ws-path"
+                  required
+                  placeholder="C:\Users\me\projects\myproject"
+                  value={form.root_path}
+                  onChange={e => setForm(f => ({ ...f, root_path: e.target.value }))}
+                  style={{ flex: 1 }}
+                />
+                {isTauri() && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={handleBrowse}
+                    disabled={pickingFolder}
+                    title="Open native folder browser"
+                    style={{ flexShrink: 0, whiteSpace: 'nowrap' }}
+                  >
+                    {pickingFolder ? '…' : '📁 Browse'}
+                  </button>
+                )}
+              </div>
               <p style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)', marginTop: 'var(--space-1)' }}>
                 Absolute path to the directory you want to monitor.
               </p>

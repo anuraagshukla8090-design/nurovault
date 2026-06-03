@@ -1,6 +1,6 @@
 # NeuronVault — Planning & Roadmap
 
-> Last updated: 2026-05-23
+> Last updated: 2026-05-26
 
 ---
 
@@ -222,17 +222,87 @@
 
 ---
 
-## Phase 8 — Production Hardening *(Next)*
+### ✅ Phase 8 — Incremental Background Cognition
+*Completed: May 2026*
 
+- `CognitionScheduler` — per-workspace `asyncio.call_later` debounce (10s default)
+- Subscribes to `file.*`, `rename.*`, `workspace.scan.completed` events
+- Rapid edits collapse into one analysis (burst of 10 edits → 1 run)
+- `BackgroundAnalysisRunner` — in-flight set + cooldown timestamps (60s) + graceful `InsufficientEmbeddingsError` skip
+- 5 domain events: `CognitionScheduled`, `CognitionStarted`, `CognitionCompleted`, `CognitionSkipped`, `CognitionFailed`
+- WebSocket broadcast for all `workspace.cognition.*` events
+- Dashboard: auto-refresh on `CognitionCompleted`, purple in-progress banner
+- Live Event Feed: cognition categories with inline health score
+- Container wiring: step 15 init, shutdown cancels all pending timers
+- **Test suite: 505 passed, 1 skipped, 0 failed (+10 cognition tests)**
+
+---
+
+### ✅ Phase 9 (Track A) — Tauri Desktop Packaging
+*Completed: May 2026*
+
+- `ui/src-tauri/` full Tauri v2 scaffold (Cargo.toml, tauri.conf.json, lib.rs, capabilities)
+- `src/neuronvault/desktop_server.py` — sidecar entry: free-port discovery, `PORT=N` stdout protocol, uvicorn on loopback
+- `scripts/build_sidecar.py` — PyInstaller automation → `neuronvault-server-<triple>.exe` in `ui/src-tauri/binaries/`
+- Rust sidecar lifecycle: spawn, stdout port parsing, `backend-ready` event emission, clean kill on close
+- Three Tauri commands: `get_backend_port`, `pick_folder`, `show_notification`
+- System tray: Open / Quit with sidecar kill-on-exit
+- `ui/src/lib/tauri.js` — unified context abstraction (isTauri, getWsUrl, pickFolder, showDesktopNotification, initTauriBackendPort)
+- Native `📁 Browse` folder picker in workspace creation form (Tauri-only)
+- Dynamic WebSocket URL resolution (sidecar port in Tauri, Vite proxy in browser)
+- All browser dev workflows unchanged; zero regressions
+- `docs/desktop/README.md` — prerequisites, dev/build workflows, troubleshooting
+- **Pending Track B:** Rust installation → actual compile → `npm run dev:tauri`
+
+---
+
+### ✅ Phase 10 — Conversational Retrieval + Workflow Preview Layer
+*Completed: May 2026*
+
+**Backend:**
+- `schemas/api/chat.py` — Pydantic v2 schemas: `ChatMessageRequest`, `ChatResponse`, `ChatActionPreview`, `WorkflowHint`, `ParsedIntentSchema`, `RetrievalDiagnosticsSchema`
+- `infrastructure/intelligence/intent_parser.py` — fully local deterministic rule-based classifier; 7 intent types (SEARCH, DUPLICATES, ORGANIZE, RENAME, GROUPS, CONVENTIONS, GENERAL); zero LLM / zero network; regex + keyword extraction; confidence range 0.55–0.90
+- `infrastructure/intelligence/chat_session_store.py` — SQLite write-through + in-memory LRU cache; `chat_sessions` table created at startup via `engine.begin()` (not Alembic)
+- `infrastructure/intelligence/conversational_engine.py` — intent routing to `RetrievalOrchestrator.retrieve()`, organization pipeline, and rename infrastructure; returns `WorkflowHint` for any action (never mutates)
+- `application/use_cases/chat_use_cases.py` — `WorkspaceChatUseCase` + `GetChatHistoryUseCase` (thin coordinators only)
+- `api/v1/chat.py` — `POST /workspaces/{id}/chat` + `GET /workspaces/{id}/chat/history` (limit 1–200)
+- `core/container.py` — `chat_use_case` + `get_chat_history_use_case` factories; `_ensure_chat_sessions_table()` on startup
+- Safety model: **preview-first, confirmation-required, mutation-never** — engine only returns `WorkflowHint`; frontend navigates to existing workflow endpoint
+
+**Frontend:**
+- `ui/src/api/endpoints.js` — `chatApi.send()` + `chatApi.getHistory()`
+- `ui/src/hooks/useChat.js` — TanStack Mutation + session state + optimistic UI
+- `ui/src/components/chat/MessageBubble.jsx` — user/assistant bubbles + `ThinkingBubble` (3-dot animation)
+- `ui/src/components/chat/FileResultList.jsx` — inline file cards with retrieval source + score badges
+- `ui/src/components/chat/ActionPreviewCard.jsx` — confirm → navigate to workflow / dismiss
+- `ui/src/views/ChatView.jsx` — animated empty state, slash-command example chips, Ctrl+K shortcut, auto-scroll
+- `ui/src/components/layout/AppShell.jsx` — 💬 Chat nav item
+- `ui/src/main.jsx` — `/workspace/:id/chat` route
+
+**Bug fixed during this phase:**
+- `_ensure_chat_sessions_table()` originally used `get_session()` (double-commit risk); fixed to use `engine.begin()` directly
+- Identified and documented PYTHONPATH shadowing issue (old `wokrspace-intel` install on system path intercepting imports)
+
+---
+
+## Phase 11 — Tauri Track B + Production Hardening *(Next)*
+
+### Track B — Native Compile (requires Rust)
+- [ ] `winget install Rustlang.Rustup` + restart
+- [ ] `python scripts/build_sidecar.py` → sidecar binary
+- [ ] `npm run dev:tauri` → native window smoke-test (WS, scan, analyze, rename, chat)
+- [ ] `npm run build:tauri` → Windows `.msi` installer
+- [ ] Custom app icon (`npx @tauri-apps/cli@2 icon icon.png`)
+- [ ] Desktop notification wiring for `CognitionCompleted` events
+
+### Production Hardening
 - [ ] Scan progress events via WebSocket
-- [ ] Ignore rules (`.gitignore`-style patterns) for scan
-- [ ] Extension filters for scan
+- [ ] Ignore rules (`.gitignore`-style) for scan
 - [ ] Authentication (API key header)
 - [ ] Docker Compose dev environment
-- [ ] E2E browser tests
-- [ ] PostgreSQL + pgvector backend (optional)
-- [ ] OpenTelemetry tracing (slot wired, not exported)
-- [ ] Rate limiting middleware
+- [ ] Auto-update foundation (Tauri updater plugin)
+- [ ] Chat multi-turn memory improvements (rolling window context)
+- [ ] Optional LLM enrichment for chat response wording (toggle via config)
 
 ---
 
@@ -244,3 +314,4 @@
 4. No retrieval or intelligence logic in routes or use cases
 5. Test suite must pass with zero optional ML dependencies (`mock` + `memory` backend)
 6. Every intelligence signal must be deterministic and explainable — no randomness in scoring
+7. Chat engine never mutates the filesystem — all actions are previews with a `WorkflowHint`; mutation only via existing confirmed workflow endpoints

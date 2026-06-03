@@ -45,6 +45,8 @@ class CreateWorkspaceInput(BaseModel):
     @field_validator("root_path", mode="before")
     @classmethod
     def resolve_path(cls, v: str | Path) -> Path:
+        if isinstance(v, str):
+            v = v.strip('"\'')
         return Path(v).expanduser().resolve()
 
 

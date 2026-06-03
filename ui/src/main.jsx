@@ -12,6 +12,16 @@ import DashboardView from './views/DashboardView.jsx'
 import GroupsView from './views/GroupsView.jsx'
 import RenameView from './views/RenameView.jsx'
 import RecommendationsView from './views/RecommendationsView.jsx'
+import { ChatView } from './views/ChatView.jsx'
+import AgentView from './views/AgentView.jsx'
+import { SchedulerView } from './views/SchedulerView.jsx'
+import OnboardingView from './views/OnboardingView.jsx'
+import SettingsView from './views/SettingsView.jsx'
+import { initTauriBackendPort } from './lib/tauri.js'
+import { isOnboardingCompleted } from './hooks/useOnboarding.js'
+
+// Initialize Tauri backend port (no-op in browser context)
+initTauriBackendPort()
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -22,16 +32,31 @@ const queryClient = new QueryClient({
   },
 })
 
-// ── Layout wrapper for workspace routes ────────────────────────────────────
+// ── Boot redirect: first-time user → onboarding ──────────────────────────────
+// Only redirect when at the root "/" and onboarding is not yet completed.
+// Uses localStorage for an instant, zero-network-latency check.
+
+function BootRedirect() {
+  const completed = isOnboardingCompleted()
+  if (!completed) {
+    return <Navigate to="/onboarding" replace />
+  }
+  return <WorkspacesView />
+}
+
+// ── Layout wrapper for workspace routes ──────────────────────────────────────
 function WorkspaceLayout() {
   return (
     <AppShell>
       <ErrorBoundary>
         <Routes>
           <Route index element={<Navigate to="dashboard" replace />} />
-          <Route path="dashboard" element={<DashboardView />} />
-          <Route path="groups" element={<GroupsView />} />
-          <Route path="rename" element={<RenameView />} />
+          <Route path="dashboard"       element={<DashboardView />} />
+          <Route path="chat"            element={<ChatView />} />
+          <Route path="agent"           element={<AgentView />} />
+          <Route path="scheduler"       element={<SchedulerView />} />
+          <Route path="groups"          element={<GroupsView />} />
+          <Route path="rename"          element={<RenameView />} />
           <Route path="recommendations" element={<RecommendationsView />} />
         </Routes>
       </ErrorBoundary>
@@ -39,13 +64,13 @@ function WorkspaceLayout() {
   )
 }
 
-// ── Root layout for top-level routes (no workspace selected yet) ───────────
+// ── Root layout for top-level routes ─────────────────────────────────────────
 function RootLayout() {
   return (
     <AppShell>
       <ErrorBoundary>
         <Routes>
-          <Route index element={<WorkspacesView />} />
+          <Route index element={<BootRedirect />} />
         </Routes>
       </ErrorBoundary>
     </AppShell>
@@ -55,11 +80,16 @@ function RootLayout() {
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <QueryClientProvider client={queryClient}>
-      <BrowserRouter>
+      <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
         <Routes>
-          <Route path="/" element={<RootLayout />} />
-          <Route path="/workspace/:workspaceId/*" element={<WorkspaceLayout />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
+          {/* Onboarding + Settings are full-screen — no AppShell */}
+          <Route path="/onboarding" element={<OnboardingView />} />
+          <Route path="/settings"   element={<SettingsView />} />
+
+          {/* Normal app routes */}
+          <Route path="/*"                           element={<RootLayout />} />
+          <Route path="/workspace/:workspaceId/*"    element={<WorkspaceLayout />} />
+          <Route path="*"                            element={<Navigate to="/" replace />} />
         </Routes>
       </BrowserRouter>
     </QueryClientProvider>

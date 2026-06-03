@@ -83,3 +83,31 @@ class CognitionFailed(DomainEvent):
     trigger_event: str
     error_code: str
     error_message: str
+
+
+class MemoryConsolidated(DomainEvent):
+    """Emitted when workspace memory consolidation completes after a cognition run.
+
+    Frontend can use this to refresh any memory/snapshot panels without
+    polling the REST API.
+    """
+    topic: ClassVar[str] = "workspace.memory.consolidated"
+    workspace_id: str
+    run_id: str
+    items_upserted: int           # number of memory items written/reinforced
+    snapshot_version: str         # ISO 8601 UTC of the snapshot
+    dominant_language: str | None = None
+    project_maturity: str | None = None
+
+
+class TimelineEntryRecorded(DomainEvent):
+    """Emitted when a new timeline entry is written.
+
+    Lightweight broadcast — lets the frontend append to its timeline view
+    without a full page refresh.
+    """
+    topic: ClassVar[str] = "workspace.memory.timeline_entry"
+    workspace_id: str
+    entry_id: str
+    event_type: str               # "file.created" | "cognition.summary" | ...
+    summary: str                  # human-readable one-line summary

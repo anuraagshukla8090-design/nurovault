@@ -25,16 +25,71 @@ router = APIRouter(prefix="/system", tags=["system"])
 _START_TIME = time.time()
 
 
-@router.get("/health", summary="Health check")
+@router.get("/health", summary="Health check + diagnostics")
 async def health_check(request: Request) -> dict[str, Any]:
-    """Basic liveness probe — returns 200 if the server is running."""
+    """Liveness + diagnostic probe.
+
+    Returns 200 if the server is running.
+    Also includes rich diagnostic fields for the Settings > Diagnostics tab.
+    """
+    import sys
     settings = get_settings()
+    uptime = round(time.time() - _START_TIME, 2)
+
+    # Database connectivity check
+    db_status = "ok"
+    try:
+        from neuronvault.infrastructure.database.engine import get_engine
+        engine = get_engine()
+        async with engine.connect() as conn:
+            await conn.execute(__import__("sqlalchemy").text("SELECT 1"))
+    except Exception as exc:
+        db_status = f"error: {str(exc)[:80]}"
+
+    # Watcher active workspace count (non-fatal)
+    watcher_count = 0
+    try:
+        container = request.app.state.container
+        if hasattr(container, "watcher_service"):
+            watcher_count = len(getattr(container.watcher_service, "_watches", {}))
+    except Exception:
+        pass
+
+    # Scheduler active job count (non-fatal)
+    scheduler_jobs = 0
+    try:
+        container = request.app.state.container
+        if hasattr(container, "agent_scheduler"):
+            scheduler_jobs = len(getattr(container.agent_scheduler, "_jobs", {}))
+    except Exception:
+        pass
+
+    # Desktop/sidecar mode
+    is_desktop = os.environ.get("NEURONVAULT_DESKTOP") == "1"
+    data_dir = os.environ.get("NEURONVAULT_DATA_DIR", "")
+
+    # DB path display
+    db_url = settings.database.url
+    db_path_display = db_url.split("///", 1)[-1] if ":///" in db_url else db_url
+
+    overall = "healthy" if db_status == "ok" else "degraded"
+
     return {
-        "status": "healthy",
+        "status": overall,
         "app": settings.app_name,
         "version": settings.app_version,
         "environment": settings.app_env.value,
-        "uptime_seconds": round(time.time() - _START_TIME, 2),
+        "uptime_seconds": uptime,
+        "python_version": sys.version.split()[0],
+        "platform": platform.system(),
+        "db_status": db_status,
+        "db_path": db_path_display,
+        "watcher_active_workspaces": watcher_count,
+        "scheduler_active_jobs": scheduler_jobs,
+        "desktop_mode": is_desktop,
+        "data_dir": data_dir,
+        "llm_provider": settings.llm.provider.value,
+        "embedding_provider": settings.embedding.provider.value,
     }
 
 

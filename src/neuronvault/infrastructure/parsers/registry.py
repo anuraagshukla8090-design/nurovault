@@ -6,10 +6,18 @@ Central registry for all file parsers.
 Design:
 - Singleton (constructed once by IndexingWorker/Container).
 - Maps file extension → IParser instance.
-- Resolution order: exact extension match → fallback text parser (for any
-  unknown but readable extension) → ParserNotFoundError.
+- Resolution order: exact extension match (registered order) → fallback
+  text parser → ParserNotFoundError.
 - All parser instances are stateless — shared safely across concurrent calls.
 - ``register()`` allows runtime extension for future plugin parsers.
+- New parsers use ``is_available()`` guards — only registered when their
+  optional library dependency is installed. Graceful degradation is handled
+  within each parser for formats that can be partially extracted.
+
+Binary-skip list (permanently skipped — no extraction possible):
+  Audio, video, compiled binaries, archives, raw binary blobs.
+  Document formats (PDF, DOCX, etc.) and image formats are NO LONGER in this
+  list — they are handled by the new multimodal parsers.
 """
 
 from __future__ import annotations
@@ -24,18 +32,18 @@ from neuronvault.infrastructure.parsers.text_parser import PlainTextParser
 
 logger = get_logger(__name__)
 
-# Extensions the registry will NEVER attempt to parse (binary formats
-# without text extraction support in this slice).
+# Extensions the registry will NEVER attempt to parse.
+# NOTE: Document (.pdf, .docx, etc.) and image (.png, .jpg, etc.) extensions
+# have been removed from this list — they are now handled by dedicated parsers.
 _BINARY_SKIP_EXTENSIONS: frozenset[str] = frozenset({
-    ".pdf", ".docx", ".doc", ".odt", ".pptx", ".xlsx",  # documents
-    ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".svg", ".ico",  # images
-    ".mp3", ".wav", ".flac", ".ogg", ".m4a", ".aac",  # audio
-    ".mp4", ".avi", ".mkv", ".mov", ".webm", ".flv",  # video
-    ".zip", ".tar", ".gz", ".bz2", ".7z", ".rar", ".xz",  # archives
-    ".pyc", ".pyo", ".pyd",  # compiled python
-    ".exe", ".dll", ".so", ".dylib",  # native binaries
-    ".db", ".sqlite", ".sqlite3",  # databases
-    ".bin", ".dat",  # raw binary
+    ".mp3", ".wav", ".flac", ".ogg", ".m4a", ".aac",                 # audio
+    ".mp4", ".avi", ".mkv", ".mov", ".webm", ".flv",                  # video
+    ".zip", ".tar", ".gz", ".bz2", ".7z", ".rar", ".xz",             # archives
+    ".pyc", ".pyo", ".pyd",                                           # compiled python
+    ".exe", ".dll", ".so", ".dylib",                                  # native binaries
+    ".db", ".sqlite", ".sqlite3",                                     # databases
+    ".bin", ".dat",                                                   # raw binary
+    ".ico",                                                           # icon (tiny, no content)
 })
 
 
@@ -69,7 +77,7 @@ class ParserRegistry:
         """Return the best parser for ``path``.
 
         Resolution:
-        1. Skip-list check (binary formats) → ParserNotFoundError immediately.
+        1. Skip-list check (audio/video/binary) → ParserNotFoundError immediately.
         2. First registered parser whose ``supports(path)`` returns True.
         3. Fallback parser (PlainTextParser) for unknown readable extensions.
         4. ParserNotFoundError if none found and no fallback.
@@ -117,13 +125,101 @@ class ParserRegistry:
 
     @classmethod
     def build_default(cls) -> "ParserRegistry":
-        """Build the standard registry with all built-in parsers.
+        """Build the standard registry with all available parsers.
 
-        Registration order determines priority for overlapping extensions.
-        CodeParser is registered first; PlainTextParser is the fallback.
+        Registration order determines priority for overlapping extensions:
+        1. StructuredDataParser (JSON/CSV/XML — enriched over PlainText)
+        2. PdfParser  (if pymupdf installed)
+        3. DocxParser (if python-docx installed)
+        4. XlsxParser (if openpyxl installed)
+        5. PptxParser (if python-pptx installed)
+        6. OdtParser  (always — has ZIP fallback)
+        7. ImageParser (always — has metadata-only mode)
+        8. CodeParser
+        9. PlainTextParser
+        Fallback: PlainTextParser
         """
         registry = cls()
+
+        # ── Structured data (higher priority than PlainText for JSON/CSV/XML)
+        from neuronvault.infrastructure.parsers.structured_parser import StructuredDataParser
+        registry.register(StructuredDataParser())
+
+        # ── Document parsers (availability-gated)
+        try:
+            from neuronvault.infrastructure.parsers.pdf_parser import PdfParser
+            if PdfParser.is_available():
+                registry.register(PdfParser())
+                logger.debug("parser_registry.pdf_parser_registered")
+            else:
+                logger.info(
+                    "parser_registry.pdf_parser_unavailable",
+                    hint="pip install -e '.[ingestion]' to enable PDF parsing",
+                )
+        except ImportError:
+            pass
+
+        try:
+            from neuronvault.infrastructure.parsers.docx_parser import DocxParser
+            if DocxParser.is_available():
+                registry.register(DocxParser())
+                logger.debug("parser_registry.docx_parser_registered")
+            else:
+                logger.info(
+                    "parser_registry.docx_parser_unavailable",
+                    hint="pip install -e '.[ingestion]' to enable DOCX parsing",
+                )
+        except ImportError:
+            pass
+
+        try:
+            from neuronvault.infrastructure.parsers.xlsx_parser import XlsxParser
+            if XlsxParser.is_available():
+                registry.register(XlsxParser())
+                logger.debug("parser_registry.xlsx_parser_registered")
+            else:
+                logger.info(
+                    "parser_registry.xlsx_parser_unavailable",
+                    hint="pip install -e '.[ingestion]' to enable XLSX parsing",
+                )
+        except ImportError:
+            pass
+
+        try:
+            from neuronvault.infrastructure.parsers.pptx_parser import PptxParser
+            if PptxParser.is_available():
+                registry.register(PptxParser())
+                logger.debug("parser_registry.pptx_parser_registered")
+            else:
+                logger.info(
+                    "parser_registry.pptx_parser_unavailable",
+                    hint="pip install -e '.[ingestion]' to enable PPTX parsing",
+                )
+        except ImportError:
+            pass
+
+        try:
+            from neuronvault.infrastructure.parsers.odt_parser import OdtParser
+            registry.register(OdtParser())  # always — has ZIP fallback
+            logger.debug("parser_registry.odt_parser_registered")
+        except ImportError:
+            pass
+
+        # ── Image parser (always registered — has metadata-only mode)
+        try:
+            from neuronvault.infrastructure.parsers.image_parser import ImageParser
+            registry.register(ImageParser())
+            logger.debug("parser_registry.image_parser_registered")
+        except ImportError:
+            pass
+
+        # ── Text/code parsers
         registry.register(CodeParser())
         registry.register(PlainTextParser())
         registry.set_fallback(PlainTextParser())
+
+        logger.info(
+            "parser_registry.built",
+            parsers=registry.parser_names,
+        )
         return registry

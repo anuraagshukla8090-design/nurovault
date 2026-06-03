@@ -1,6 +1,6 @@
 # NeuronVault — AI Runtime Concepts
 
-> Last updated: 2026-05-16
+> Last updated: 2026-05-26
 
 ---
 
@@ -201,9 +201,127 @@ Each `RenameSuggestion` in the API response contains:
 
 ---
 
-## 7. Future AI Capabilities (Phase 4b)
+## 7. Conversational Retrieval Layer (Phase 10)
 
-### LLM Content Signal
+The chat layer adds a natural-language interface on top of the existing deterministic retrieval and workflow infrastructure. It is intentionally **not** an autonomous agent — it produces previews and lets the user confirm before anything changes.
+
+### Architecture Principle
+
+```
+User message
+   ↓
+IntentParser (local, deterministic, no LLM)
+   ↓
+ConversationalRetrievalEngine (routes intent → existing backend)
+   ↓
+RetrievalOrchestrator / OrganizationPipeline / RenameInfrastructure
+   ↓
+ChatResponse with WorkflowHint (never a mutation)
+   ↓
+Frontend: show results or action preview card
+   ↓
+[User confirms] → Frontend calls existing workflow API endpoint
+```
+
+### Intent Parser
+
+**Component:** `IntentParser` (`infrastructure/intelligence/intent_parser.py`)  
+**Stateless, zero-dependency, shareable across async tasks.**
+
+Classifies any natural-language message into one of 7 `IntentType` values using regex pattern matching in priority order:
+
+| Priority | Intent | Example | Confidence |
+|----------|--------|---------|------------|
+| 1 | `DUPLICATES` | "show duplicate screenshots" | 0.90 |
+| 2 | `ORGANIZE` | "organize bank statements" | 0.85 |
+| 3 | `RENAME` | "fix inconsistent naming" | 0.85 |
+| 4 | `GROUPS` | "show semantic groups" | 0.88 |
+| 5 | `CONVENTIONS` | "what naming style do I use" | 0.88 |
+| 6 | `SEARCH` | "find auth related files" | 0.80 |
+| 7 | `GENERAL` | (fallback → treated as SEARCH) | 0.55 |
+
+**Filter extraction:** The parser also detects file-type qualifiers (`".pdf"`, `"PDF files"`, `"screenshots"`) and populates a `filters` dict (`{"extension": "pdf"}`) on the `ParsedIntent` for downstream routing.
+
+**Why deterministic?** Intent parsing must be auditable, predictable, and fast. A regex classifier with known confidence levels meets all three requirements, works offline, and requires zero warm-up time.
+
+### Conversational Engine
+
+**Component:** `ConversationalRetrievalEngine` (`infrastructure/intelligence/conversational_engine.py`)
+
+Receives a `ParsedIntent` and routes to the appropriate backend:
+
+| Intent | Backend Called | Returns |
+|--------|---------------|----------|
+| `SEARCH` | `RetrievalOrchestrator.retrieve(RetrievalQuery)` | `ChatFileResult` list |
+| `DUPLICATES` | Organization pipeline duplicate detection | `ChatActionPreview` |
+| `ORGANIZE` | Organization recommendation engine | `ChatActionPreview` |
+| `RENAME` | Rename grouped suggestions | `ChatActionPreview` |
+| `GROUPS` | Semantic grouper | `ChatFileResult` list (grouped) |
+| `CONVENTIONS` | `NamingConventionAnalyzer` | Info message |
+| `GENERAL` | Delegates to SEARCH | Same as SEARCH |
+
+Every action result carries a `WorkflowHint`:
+```python
+WorkflowHint(
+    api="rename",          # which API family
+    action="createSession", # which method
+    params={...},          # pre-filled params
+    description="...",     # human-readable audit trail
+)
+```
+The frontend calls the **existing** rename / organization endpoint on confirmation. The engine itself **never writes to disk**.
+
+### Chat Session Store
+
+**Component:** `ChatSessionStore` (`infrastructure/intelligence/chat_session_store.py`)
+
+- **Persistence:** SQLite `chat_sessions` table (created at startup via `engine.begin()`, not Alembic)
+- **Performance:** in-memory LRU cache for recently-accessed sessions; SQLite is write-through
+- **Session identity:** UUID `session_id` passed as optional parameter; omit to start a new session
+- **History API:** `GET /workspaces/{id}/chat/history?session_id=...&limit=50` (limit 1–200)
+
+### API Shape
+
+**Request:**
+```json
+{
+  "message": "find auth related files",
+  "session_id": "02bd9202-..."   // optional; omit to start new session
+}
+```
+
+**Response:**
+```json
+{
+  "session_id": "02bd9202-...",
+  "turn_id": "a1b2c3d4-...",
+  "message": "Found 7 files matching 'auth related files' using hybrid search.",
+  "result_type": "search_results",   // or action_preview | info | error
+  "files": [
+    {"file_name": "auth_service.py", "score": 0.87, "retrieval_source": "hybrid", ...}
+  ],
+  "action_preview": null,
+  "confidence": 0.80,
+  "query_echo": "find auth related files",
+  "intent": {"intent_type": "search", "query": "auth related files", "confidence": 0.80},
+  "retrieval_diagnostics": {"effective_mode": "hybrid", "total_hits": 7, "retrieval_time_ms": 42.1},
+  "llm_enhanced": false
+}
+```
+
+### Safety Invariants
+
+1. **No autonomous mutation** — the engine returns previews only
+2. **Confirmation-required** — `ChatActionPreview.requires_confirmation` is always `True`
+3. **Reversible** — `ChatActionPreview.reversible` is always `True` (all writes go through undo-capable workflow)
+4. **Retrieval-grounded** — all file results come from the existing `RetrievalOrchestrator`, not generated by an LLM
+5. **Explainable** — every response includes `intent` + `retrieval_diagnostics` fields
+
+---
+
+## 8. Future AI Capabilities
+
+### LLM Content Signal for Rename
 Replace the noun-phrase extraction `content_score` with an LLM abstractive content understanding signal. Inject via `IIntelligenceSignalProvider` — the scoring model is unchanged.
 
 ### Cross-Encoder Reranker
@@ -212,11 +330,12 @@ The `RetrievalPipeline` accepts multiple `IRankingStage` implementations. Adding
 2. Add to pipeline: `RetrievalPipeline(stages=[RRFScorer(), CrossEncoderStage()])`
 3. Zero changes to routes, use cases, or existing providers
 
-### LLM Summarization
-`FileNode.summary` field exists in the schema. Phase 4b will populate it by passing embedded chunk text through an LLM (via `file.embedded` handler).
+### Chat Multi-Turn Memory
+Currently each turn is independent (session continuity at storage level only). A future improvement adds a rolling context window: inject the last N `(user, assistant)` turns into the intent resolution step for pronoun resolution and follow-up handling (e.g., "rename those" after a search result).
 
-### RAG Chat
-A `POST /api/v1/workspaces/{id}/chat` endpoint will use the `RetrievalOrchestrator` to retrieve context chunks, inject them into an LLM prompt, and return a grounded answer.
+### Optional LLM Chat Enrichment
+`ChatResponse.llm_enhanced` is already `False` by default. When `LLM_PROVIDER` is configured and responsive, the engine can optionally pass the deterministic response text through the LLM for improved phrasing. The underlying data (files, action previews) always comes from the deterministic pipeline.
 
 ### Intelligent Tagging
 After embedding, an LLM will classify file content and populate `FileTags` with `TagSource.AI` labels — enabling filtered semantic search by topic.
+

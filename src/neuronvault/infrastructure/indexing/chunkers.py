@@ -1,13 +1,13 @@
-"""
+r"""
 NeuronVault --- Rule-Based Chunker
 ===================================
 A deterministic text splitter based on paragraph boundaries and character counts.
 
 Root-cause note (fixed here):
-    The previous version used r"\\\\n\\\\s*\\\\n" which --- inside a raw string --- is a
+    The previous version used r"\\n\\s*\\n" which --- inside a raw string --- is a
     4-character literal sequence: backslash, n, backslash, s... It never matched
     actual newlines (\n) in real files.  The correct pattern is r"\n\s*\n".
-    Similarly, the accumulator joined paragraphs with the literal string "\\\\n\\\\n"
+    Similarly, the accumulator joined paragraphs with the literal string "\\n\\n"
     (two escaped chars) instead of a real double-newline.  Both are fixed below.
 
 Chunk metadata:
@@ -185,3 +185,191 @@ class RuleBasedChunker(IChunker):
             index=index,
             metadata={"start_char_index": start_char_index},
         )
+
+
+# ── Format-Aware Chunker ──────────────────────────────────────────────────────
+
+
+class FormatAwareChunker(IChunker):
+    """Dispatches to per-format chunking strategies based on source_format.
+
+    Uses ``ParseResult.source_format`` to select the appropriate strategy:
+
+    +------------------+---------------------------------------------------+
+    | source_format    | Strategy                                          |
+    +==================+===================================================+
+    | text, code       | RuleBasedChunker (paragraph-based)               |
+    | pdf, docx, pptx, | Section/page-boundary split (=== Page N === or   |
+    | odt              | heading markers), then paragraph within section  |
+    | xlsx, csv        | Row-block chunking (header + N rows per chunk)   |
+    | structured       | Key-block chunking (one chunk per top-level item)|
+    | image            | Single chunk (metadata-only, already small)      |
+    | fallback (any)   | RuleBasedChunker                                 |
+    +------------------+---------------------------------------------------+
+
+    All strategies preserve ``start_char_index`` in chunk metadata for
+    future source attribution and result highlighting.
+    """
+
+    # Matches page/slide/sheet section markers produced by the document parsers
+    _SECTION_SPLIT = re.compile(r"^===.+===\s*$", re.MULTILINE)
+    # Matches heading markers produced by DocxParser
+    _HEADING_SPLIT = re.compile(r"^#{1,6}\s+.+$", re.MULTILINE)
+    # Matches row separator in spreadsheet output
+    _ROW_SPLIT = re.compile(r"\n")
+
+    def __init__(
+        self,
+        chunk_size: int = 1000,
+        chunk_overlap: int = 200,
+        rows_per_chunk: int = 50,
+    ) -> None:
+        if chunk_overlap >= chunk_size:
+            raise ValueError(
+                f"chunk_overlap ({chunk_overlap}) must be less than chunk_size ({chunk_size})"
+            )
+        self.chunk_size = chunk_size
+        self.chunk_overlap = chunk_overlap
+        self.rows_per_chunk = rows_per_chunk
+        self._rule_based = RuleBasedChunker(chunk_size=chunk_size, chunk_overlap=chunk_overlap)
+
+    def split_text(self, text: str, file_id: UUID) -> list[DocumentChunk]:
+        """Split text using the rule-based strategy (IChunker interface compat)."""
+        return self._rule_based.split_text(text, file_id)
+
+    def split_parsed(
+        self,
+        text: str,
+        file_id: UUID,
+        source_format: str = "text",
+    ) -> list[DocumentChunk]:
+        """Split using the format-appropriate strategy.
+
+        Args:
+            text:          Normalised content from ParseResult.
+            file_id:       UUID of the source FileNode.
+            source_format: ``ParseResult.source_format`` value.
+
+        Returns:
+            Ordered list of DocumentChunk objects.
+        """
+        if not text or not text.strip():
+            return []
+
+        if source_format in {"pdf", "pptx", "odt"}:
+            return self._split_by_sections(text, file_id)
+
+        if source_format == "docx":
+            return self._split_by_headings(text, file_id)
+
+        if source_format in {"xlsx", "structured"}:
+            return self._split_by_sections(text, file_id)
+
+        if source_format == "image":
+            # Image metadata is inherently small — one chunk
+            return self._single_chunk(text, file_id)
+
+        # text, code, fallback
+        return self._rule_based.split_text(text, file_id)
+
+    # ── Section-based splitting ───────────────────────────────────────────────
+
+    def _split_by_sections(self, text: str, file_id: UUID) -> list[DocumentChunk]:
+        """Split at === Section === markers, then paragraph-split within sections."""
+        # Split at section markers while keeping the marker text
+        positions = [m.start() for m in self._SECTION_SPLIT.finditer(text)]
+
+        if not positions:
+            # No section markers — fall back to rule-based
+            return self._rule_based.split_text(text, file_id)
+
+        # Build (section_text, start_offset) pairs
+        sections: list[tuple[str, int]] = []
+        for i, start in enumerate(positions):
+            end = positions[i + 1] if i + 1 < len(positions) else len(text)
+            sections.append((text[start:end], start))
+
+        # Prepend any content before the first marker
+        if positions[0] > 0:
+            sections.insert(0, (text[: positions[0]], 0))
+
+        chunks: list[DocumentChunk] = []
+        chunk_index = 0
+        for section_text, section_offset in sections:
+            section_chunks = self._rule_based.split_text(section_text.strip(), file_id)
+            for chunk in section_chunks:
+                # Re-index globally and adjust start_char_index
+                adjusted_start = (
+                    section_offset + chunk.metadata.get("start_char_index", 0)
+                )
+                chunks.append(
+                    DocumentChunk(
+                        file_id=file_id,
+                        text=chunk.text,
+                        index=chunk_index,
+                        metadata={
+                            "start_char_index": adjusted_start,
+                            "section_offset": section_offset,
+                        },
+                    )
+                )
+                chunk_index += 1
+
+        return chunks
+
+    # ── Heading-based splitting (DOCX) ────────────────────────────────────────
+
+    def _split_by_headings(self, text: str, file_id: UUID) -> list[DocumentChunk]:
+        """Split at heading markers (## / ###), then paragraph-split within."""
+        matches = list(self._HEADING_SPLIT.finditer(text))
+        if not matches:
+            return self._rule_based.split_text(text, file_id)
+
+        sections: list[tuple[str, int]] = []
+        positions = [m.start() for m in matches]
+
+        if positions[0] > 0:
+            sections.append((text[: positions[0]], 0))
+
+        for i, start in enumerate(positions):
+            end = positions[i + 1] if i + 1 < len(positions) else len(text)
+            sections.append((text[start:end], start))
+
+        chunks: list[DocumentChunk] = []
+        chunk_index = 0
+        for section_text, section_offset in sections:
+            section_chunks = self._rule_based.split_text(section_text.strip(), file_id)
+            for chunk in section_chunks:
+                adjusted_start = section_offset + chunk.metadata.get("start_char_index", 0)
+                chunks.append(
+                    DocumentChunk(
+                        file_id=file_id,
+                        text=chunk.text,
+                        index=chunk_index,
+                        metadata={
+                            "start_char_index": adjusted_start,
+                            "section_offset": section_offset,
+                        },
+                    )
+                )
+                chunk_index += 1
+
+        return chunks
+
+    # ── Single-chunk passthrough ──────────────────────────────────────────────
+
+    @staticmethod
+    def _single_chunk(text: str, file_id: UUID) -> list[DocumentChunk]:
+        """Return the entire text as a single DocumentChunk (for small content)."""
+        stripped = text.strip()
+        if not stripped:
+            return []
+        return [
+            DocumentChunk(
+                file_id=file_id,
+                text=stripped,
+                index=0,
+                metadata={"start_char_index": 0},
+            )
+        ]
+

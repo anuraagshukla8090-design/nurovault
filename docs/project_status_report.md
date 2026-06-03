@@ -1,8 +1,8 @@
 # NeuronVault — Project Status Report
 
-> **Date:** 2026-05-23
-> **Build:** ✅ 495 passed, 0 failed (362 unit + 133 integration)
-> **Current Phase:** Phase 7 — Stabilization + Product Coherence ✅ COMPLETE
+> **Date:** 2026-05-26  
+> **Build:** ✅ 505 passed, 1 skipped, 0 failed  
+> **Current Phase:** Phase 10 — Conversational Retrieval + Workflow Preview Layer ✅ COMPLETE
 
 ---
 
@@ -20,6 +20,9 @@
 | **Phase 5** | Frontend Foundation: Vite + React dashboard, WebSocket live feed | ✅ Complete |
 | **Phase 6** | LLM Refinement Layer: Ollama/OpenAI providers, graceful fallback | ✅ Complete |
 | **Phase 7** | Stabilization: Integration tests, API fixes, frontend wiring, scan endpoint | ✅ Complete |
+| **Phase 8** | Incremental Background Cognition: CognitionScheduler, debounce, live UX | ✅ Complete |
+| **Phase 9** | Tauri Desktop Packaging: scaffold, sidecar, native picker (Track A) | ✅ Complete |
+| **Phase 10** | Conversational Retrieval + Workflow Preview Layer (Chat) | ✅ Complete |
 
 ---
 
@@ -77,33 +80,87 @@
 - Rename workflow: create → preview → commit → undo
 - Rename history view
 - Live event feed (WebSocket-driven, color-coded by category)
+- **💬 Chat view** — conversational workspace interface (Phase 10)
 - TanStack Query for server state; no Redux
 
+### ✅ Background Cognition (Phase 8)
+- `CognitionScheduler` — per-workspace debounce timer (10s), subscribes to `file.*` / `rename.*` / `scan` events
+- `BackgroundAnalysisRunner` — in-flight + cooldown (60s) guards around `WorkspaceAnalysisPipeline`
+- 5 new domain events: `CognitionScheduled/Started/Completed/Skipped/Failed`
+- WebSocket push on every cognition lifecycle transition
+- Dashboard: auto-refresh health card on `CognitionCompleted`, background spinner banner
+
+### ✅ Desktop Packaging — Track A (Phase 9)
+- `ui/src-tauri/` Tauri v2 scaffold: `Cargo.toml`, `tauri.conf.json`, `lib.rs`, `capabilities/`
+- `src/neuronvault/desktop_server.py` — dynamic-port sidecar entry point (`PORT=N` stdout protocol)
+- `scripts/build_sidecar.py` — PyInstaller automation → `neuronvault-server-<triple>.exe`
+- `ui/src/lib/tauri.js` — `isTauri()`, `getWsUrl()`, `pickFolder()`, `showDesktopNotification()`, `initTauriBackendPort()`
+- Native folder picker `📁 Browse` in workspace creation form (Tauri-only, invisible in browser)
+- **Pending:** Rust installation for actual compile (`winget install Rustlang.Rustup`)
+
+### ✅ Conversational Chat Layer (Phase 10)
+
+**Backend:**
+- `POST /api/v1/workspaces/{id}/chat` — natural-language message → structured response
+- `GET /api/v1/workspaces/{id}/chat/history` — persistent session history (SQLite-backed)
+- `IntentParser` — fully local, deterministic, rule-based (no LLM required), 7 intent types
+- `ConversationalRetrievalEngine` — routes intents to existing retrieval/analysis infrastructure
+- `ChatSessionStore` — write-through SQLite persistence with in-memory LRU cache
+- `WorkspaceChatUseCase` + `GetChatHistoryUseCase` — thin application coordinators
+- Preview-first safety model: engine **never** mutates files; returns `WorkflowHint` for frontend to call
+
+**Frontend:**
+- `💬 Chat` nav item in sidebar
+- `ChatView` — animated empty state, slash-command chips, Ctrl+K shortcut
+- `MessageBubble` — user + assistant bubbles with retrieval diagnostics badge
+- `ThinkingBubble` — 3-dot animated thinking indicator
+- `FileResultList` — inline file cards with retrieval source + score badges
+- `ActionPreviewCard` — Confirm/Dismiss with automatic navigation to relevant workflow
+
+**Intent types recognized:**
+| Intent | Example Queries |
+|--------|----------------|
+| `search` | "find auth related files", "show me architecture files" |
+| `duplicates` | "show duplicate screenshots", "which files are duplicated" |
+| `organize` | "organize bank statements", "clean up downloads" |
+| `rename` | "rename inconsistent files", "fix naming" |
+| `groups` | "show semantic groups", "how are files grouped" |
+| `conventions` | "what naming convention do I use", "check naming style" |
+| `general` | fallback → search |
+
 ### ✅ Test Coverage
-- **495 tests, 0 failures**
+- **505 tests, 1 skipped, 0 failures**
 - Full lifecycle: Scan → Embed → Analyze → Recommend → Rename → Undo
-- Concurrent session safety tests
-- LLM timeout/fallback integration tests
-- Organization API schema validation tests
+- Concurrent session safety, LLM fallback, organization schema validation
 
 ---
 
-## Production Bugs Fixed in Phase 7
+## Known Configuration Note
 
-| Bug | Impact | Fix |
-|---|---|---|
-| `organization.py` used `request.state.db` — nothing sets this | All 5 org endpoints returned 500 | Switched to `Depends(get_session_dep)` |
-| Pydantic v2 DTO→schema serialization with nested DTOs | Org analyze + grouped suggestions returned 500 | `model_validate(from_attributes=True)` on 13 schemas |
-| `semantic_grouper.py` checked `llm.is_enabled` — not in LLM interface | LLM fallback path crashed | Added `is_enabled` to provider interface |
+> **PYTHONPATH must be set explicitly** if another `neuronvault` package is installed system-wide (e.g., from a different project directory). Use `start-dev.ps1` or set manually:
+> ```powershell
+> $env:PYTHONPATH = "c:\Users\Anurag shukla\fileorg\nurovault\src"
+> ```
 
 ---
 
 ## Next Recommended Phase
 
-**Phase 8 — Workspace Scan UX + Production Hardening**
-- Scan progress events via WebSocket
-- Ignore rules (`.gitignore`-style patterns)
-- Extension filters for scan
-- Authentication (API key header)
-- Docker Compose dev stack
-- E2E browser tests
+**Phase 9 Track B + Phase 11 — Native Desktop + Production Hardening**
+
+### Track B — Tauri Native Compile *(requires Rust)*
+- Install Rust: `winget install Rustlang.Rustup`
+- `python scripts/build_sidecar.py` → sidecar binary
+- `cd ui && npm run dev:tauri` → native window smoke-test
+- `npm run build:tauri` → Windows installer (`.msi`)
+- Desktop notification wiring for `CognitionCompleted` events
+- Custom app icon (`npx @tauri-apps/cli@2 icon icon.png`)
+- Auto-update foundation (Tauri plugin)
+
+### Phase 11 — Production Hardening
+- Scan progress streaming events (chunked SSE or WS)
+- `.gitignore`-style workspace ignore rules
+- API key authentication middleware
+- Docker Compose deployment
+- Chat session multi-turn memory improvements
+- LLM enrichment for chat responses (optional, toggle via config)
