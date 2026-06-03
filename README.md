@@ -1,125 +1,158 @@
-# NeuronVault
+# 🧠 NeuronVault
 
-> AI-powered File Organization & Workspace Intelligence Platform.  
-> Local-first · Semantic · Conversational · Desktop-ready
+![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)
+![Python 3.12](https://img.shields.io/badge/Python-3.12+-blue.svg)
+![FastAPI](https://img.shields.io/badge/FastAPI-0.100+-green.svg)
+![React](https://img.shields.io/badge/React-18+-blue.svg)
+![Status: Active Development](https://img.shields.io/badge/Status-Active_Development-orange.svg)
 
----
-
-## What It Does
-
-NeuronVault indexes your files, understands their content and relationships, and lets you interact with your workspace through a natural-language chat interface — all running locally, with no cloud dependency.
-
-- **Scan & Index** — recursive workspace scan, FTS5 + semantic embeddings
-- **Hybrid Search** — keyword, semantic, or auto-selected RRF fusion
-- **Organization Intelligence** — semantic grouping, duplicate detection, health scoring, recommendations
-- **Rename Workflow** — AI-suggested renames with preview → confirm → undo
-- **Conversational Chat** — ask questions, find files, preview actions in natural language
-- **Background Cognition** — workspace auto-refreshes after every file change
-- **Desktop App** — Tauri v2 native shell with sidecar Python backend (Track A complete)
+> **The AI-powered File Organization & Workspace Intelligence Platform.**  
+> *Local-first · Semantic · Conversational · Desktop-ready*
 
 ---
 
-## Quick Start
+## ✨ What It Does
 
-> ⚠️ **Important:** If you have another `neuronvault` installation on your Python path, always set `PYTHONPATH` explicitly when starting the backend (see below).
+NeuronVault is designed to securely index your files, understand their semantic content, map relationships, and allow you to interact with your workspace via a natural-language chat interface. The best part? **It all runs locally with absolutely no cloud dependency.**
 
-```powershell
-# 1. Install
-cd fileorg\nurovault
+### Core Capabilities
+- 🔍 **Scan & Index:** Fast, recursive workspace scanning using FTS5 and semantic embeddings.
+- 🔗 **Hybrid Search:** Combines keyword precision and semantic understanding using Reciprocal Rank Fusion (RRF).
+- 🧠 **Organization Intelligence:** Semantic grouping, near-duplicate detection, workspace health scoring, and actionable recommendations.
+- 📝 **Rename Workflow:** AI-suggested, context-aware file renames with preview → confirm → undo workflows.
+- 💬 **Conversational Chat:** Ask questions, locate files, and execute actions using natural language directly within your workspace.
+- ⚙️ **Background Cognition:** The workspace intelligently auto-refreshes and re-evaluates after every file change.
+- 🖥️ **Desktop Native:** Includes a Tauri v2 native desktop app with a sidecar Python backend.
+
+---
+
+## 🚀 Quick Start
+
+> ⚠️ **Important:** If you have another `neuronvault` installation on your Python path, ensure you set `PYTHONPATH` explicitly when starting the backend.
+
+### 1. Installation
+
+Clone the repository and install the backend environment:
+```bash
+git clone https://github.com/anuraagshukla8090-design/nurovault.git
+cd nurovault
 pip install -e ".[dev]"
+```
 
-# 2. Configure
+### 2. Configuration
+
+Set up your local environment file:
+```bash
 cp .env.example .env
-# Minimum .env for dev (no ML deps):
-#   APP_ENV=development
-#   DATABASE_URL=sqlite+aiosqlite:///./data/neuronvault.db
-#   EMBEDDING_PROVIDER=mock
-#   VECTOR_STORE_BACKEND=memory
+```
+*Minimum `.env` configuration for development (no ML dependencies required):*
+```env
+APP_ENV=development
+DATABASE_URL=sqlite+aiosqlite:///./data/neuronvault.db
+EMBEDDING_PROVIDER=mock
+VECTOR_STORE_BACKEND=memory
+```
 
-# 3. Start both servers (recommended — handles PYTHONPATH automatically)
+### 3. Start the Servers
+
+The recommended way to start the system (handles `PYTHONPATH` automatically):
+```powershell
 .\start-dev.ps1
+```
 
-# — OR manually —
+**Alternatively, to start manually:**
 
-# Backend
+*Start the Backend:*
+```powershell
 $env:PYTHONPATH = "c:\path\to\fileorg\nurovault\src"
 python -m uvicorn neuronvault.main:app --host 127.0.0.1 --port 8000
+```
 
-# Frontend (separate terminal)
+*Start the Frontend (in a separate terminal):*
+```powershell
 cd ui
 npm run dev
 ```
 
-Open **http://localhost:5173** in your browser.
+Finally, open your browser and navigate to: **http://localhost:5173**
 
 ---
 
-## API Surface
+## 📡 API Surface
+
+NeuronVault exposes a rich FastAPI interface. Here are the core endpoints:
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| `GET` | `/api/v1/system/health` | Liveness probe |
-| `GET` | `/api/v1/system/ready` | Readiness probe (DB check) |
-| `GET` | `/api/v1/system/info` | Runtime system info |
-| `GET` | `/api/v1/system/metrics` | Application metrics |
+| `GET`  | `/api/v1/system/health` | Liveness probe |
+| `GET`  | `/api/v1/system/ready` | Readiness probe (DB check) |
+| `GET`  | `/api/v1/system/info` | Runtime system info |
+| `GET`  | `/api/v1/system/metrics` | Application metrics |
 | `POST` | `/api/v1/workspaces` | Create workspace |
 | `POST` | `/api/v1/workspaces/{id}/scan` | Scan & index workspace |
 | `POST` | `/api/v1/workspaces/{id}/search` | Hybrid search |
 | `POST` | `/api/v1/workspaces/{id}/intelligence/analyze` | File rename suggestions |
-| `GET` | `/api/v1/workspaces/{id}/intelligence/conventions` | Naming convention summary |
+| `GET`  | `/api/v1/workspaces/{id}/intelligence/conventions` | Naming convention summary |
 | `POST` | `/api/v1/workspaces/{id}/organization/analyze` | Full workspace analysis |
-| `GET` | `/api/v1/workspaces/{id}/organization/groups` | Semantic file clusters |
-| `GET` | `/api/v1/workspaces/{id}/organization/duplicates` | Near-duplicate detection |
-| `GET` | `/api/v1/workspaces/{id}/organization/recommendations` | Prioritized actions |
+| `GET`  | `/api/v1/workspaces/{id}/organization/groups` | Semantic file clusters |
+| `GET`  | `/api/v1/workspaces/{id}/organization/duplicates` | Near-duplicate detection |
+| `GET`  | `/api/v1/workspaces/{id}/organization/recommendations` | Prioritized actions |
 | `POST` | `/api/v1/workspaces/{id}/rename/sessions` | Create rename session |
 | `POST` | `/api/v1/workspaces/{id}/rename/sessions/{sid}/commit` | Commit renames |
 | `POST` | `/api/v1/workspaces/{id}/rename/undo/{record_id}` | Undo rename |
-| **`POST`** | **`/api/v1/workspaces/{id}/chat`** | **Conversational chat** |
-| **`GET`** | **`/api/v1/workspaces/{id}/chat/history`** | **Chat session history** |
-| `WS` | `/ws/events` | Real-time event stream |
-| `GET` | `/docs` | Swagger UI (dev only) |
+| **`POST`** | **`/api/v1/workspaces/{id}/chat`** | **Conversational chat interaction** |
+| **`GET`**  | **`/api/v1/workspaces/{id}/chat/history`** | **Retrieve chat session history** |
+| `WS`   | `/ws/events` | Real-time WebSocket event stream |
+| `GET`  | `/docs` | Swagger UI (development only) |
 
 ---
 
-## Architecture Layers
+## 🏗️ Architecture Layers
 
+NeuronVault utilizes a clean, layered architectural approach:
+
+```text
+Layer 0 — Domain         (Models, events, interfaces, state machines)
+Layer 1 — Application    (Use cases, DTOs, coordinators)
+Layer 2 — Infrastructure (Database, retrieval, intelligence, filesystem, parsers)
+Layer 3 — AI Runtime     (Embeddings, vector store, LLMs, chat engine)
+Layer 4 — Interface      (FastAPI routers, WebSocket, workers, DI container)
 ```
-Layer 0 — Domain        (models, events, interfaces, state machines)
-Layer 1 — Application   (use cases, DTOs, coordinators)
-Layer 2 — Infrastructure (database, retrieval, intelligence, filesystem, parsers)
-Layer 3 — AI Runtime    (embeddings, vector store, LLM providers, chat engine)
-Layer 4 — Interface     (FastAPI routers, WebSocket, workers, DI container)
-```
 
-Key invariant: **Domain never imports Infrastructure.** The `core/container.py` is the only place that wires concrete implementations.
+> **Key Invariant:** The *Domain* layer never imports the *Infrastructure* layer. The `core/container.py` is the centralized location that wires concrete implementations via Dependency Injection.
 
 ---
 
-## Phase Status
+## 📊 Phase Status
 
-| Phase | Feature | Tests |
-|-------|---------|-------|
-| 1–3b | Foundation → Hybrid Retrieval | 208 |
-| 4a–4c | Intelligence → Organization | 340 |
-| 5–7 | Frontend → Stabilization | 495 |
-| 8 | Background Cognition | 505 |
-| 9A | Tauri Desktop Scaffold | 505 |
-| **10** | **Conversational Chat Layer** | **505** |
+| Phase | Feature Focus | Test Coverage |
+|-------|---------------|---------------|
+| **1–3b** | Foundation → Hybrid Retrieval | `208 tests` |
+| **4a–4c**| Intelligence → Organization | `340 tests` |
+| **5–7**  | Frontend → Stabilization | `495 tests` |
+| **8**    | Background Cognition | `505 tests` |
+| **9A**   | Tauri Desktop Scaffold | `505 tests` |
+| **10**   | Conversational Chat Layer | `505 tests` |
 
-See [`docs/project_status_report.md`](docs/project_status_report.md) for full details.
+*For full progress details, refer to the [`project_status_report.md`](docs/project_status_report.md).*
 
 ---
 
-## Documentation Index
+## 📚 Documentation Index
 
-| Doc | Contents |
-|-----|----------|
-| [`docs/architecture/overview.md`](docs/architecture/overview.md) | Layer model, data flows, container wiring |
-| [`docs/architecture/database_strategy.md`](docs/architecture/database_strategy.md) | SQLite schema, FTS5, migrations |
-| [`docs/architecture/event_system.md`](docs/architecture/event_system.md) | EventBus, domain events, WebSocket |
-| [`docs/ai_runtime/concepts.md`](docs/ai_runtime/concepts.md) | Chunking, embedding, retrieval, chat layer |
-| [`docs/engineering/development_workflow.md`](docs/engineering/development_workflow.md) | Setup, test commands, extension guides |
-| [`docs/engineering/principles.md`](docs/engineering/principles.md) | Code conventions, ADRs |
-| [`docs/planning/roadmap.md`](docs/planning/roadmap.md) | Full phase history + next steps |
-| [`docs/desktop/README.md`](docs/desktop/README.md) | Tauri native app setup & build |
-| [`docs/project_status_report.md`](docs/project_status_report.md) | Current build status |
+Want to dive deeper? Check out our extensive documentation:
+
+| Document | Contents |
+|----------|----------|
+| 🏗️ [`Architecture Overview`](docs/architecture/overview.md) | Layer model, data flows, container wiring |
+| 🗄️ [`Database Strategy`](docs/architecture/database_strategy.md) | SQLite schema, FTS5 integrations, migrations |
+| 📨 [`Event System`](docs/architecture/event_system.md) | EventBus, domain events, real-time WebSocket |
+| 🧠 [`AI Runtime Concepts`](docs/ai_runtime/concepts.md) | Chunking, embedding, retrieval, chat layer details |
+| 💻 [`Development Workflow`](docs/engineering/development_workflow.md) | Setup, testing commands, extension guides |
+| ⚖️ [`Engineering Principles`](docs/engineering/principles.md) | Code conventions, ADRs |
+| 🗺️ [`Roadmap`](docs/planning/roadmap.md) | Full phase history & upcoming next steps |
+| 🖥️ [`Desktop Client`](docs/desktop/README.md) | Tauri native app setup & build instructions |
+| 📈 [`Project Status`](docs/project_status_report.md) | Current build status and metric tracker |
+
+---
+*Built with ❤️ for intelligent file organization.*
